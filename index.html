@@ -265,7 +265,7 @@ const pctLoad = (base, pct) => { const x = base * pct / 100; return x < 10 ? Mat
 const prepLines = e => {
   return prepRows(e).map(x => [x.label, (/ª/.test(x.label) ? (x.min ? `${rng(x)} reps` : '1 série') : plural(x.n, 'série', 'séries') + (x.min ? ` de ${rng(x)} reps` : '')) + (x.pct ? `, ${x.pct}% da carga` : '')]);
 };
-const rirTxt = e => e.rir === undefined || e.rir === null || e.rir === '' ? '' : e.rir === 'falha' ? 'até a falha' : e.rir === '0 a 1' ? '1 na reserva ou falha' : `${e.rir} na reserva`;
+const rirTxt = e => e.rir === undefined || e.rir === null || e.rir === '' ? '' : e.rir === 'falha' ? 'até a falha' : e.rir === '0 ou falha' ? '0 na reserva ou falha' : `${e.rir} na reserva`;
 const setTxt = s => s.w ? `${fmt(s.w)} kg × ${s.r}` : `${s.r} reps`;
 // junta séries seguidas com a mesma carga: "40 kg × 9, 8, 8"
 const setsTxt = sets => {
@@ -338,7 +338,7 @@ const confirmar = (titulo, texto, sim, perigo) => ask(`<h2>${esc(titulo)}</h2><p
 const askName = (titulo, atual = '', ex = 'Ex.: Treino A, Peito e tríceps') => ask(`<h2>${titulo}</h2><div class="f"><label>Nome<input name="n" autocomplete="off" maxlength="40" value="${esc(atual)}" placeholder="${ex}"></label></div>
   <p class="err" role="alert"></p><div class="row"><button class="btn" value="cancel" type="submit">Cancelar</button><button class="btn main" value="ok">Salvar</button></div>`,
   f => f.n.value.trim() ? {name:f.n.value.trim()} : 'Escreva um nome.');
-const RIRS = [['falha', 'Falha'], ['0', '0'], ['0 a 1', '1 ou falha'], ['1', '1'], ['1 a 2', '1 a 2'], ['2', '2'], ['2 a 3', '2 a 3'], ['3', '3'], ['4', '4'], ['5', '5']];
+const RIRS = [['falha', 'Falha'], ['0 ou falha', '0 ou falha'], ['0', '0'], ['0 a 1', '0 a 1'], ['1', '1'], ['1 a 2', '1 a 2'], ['2', '2'], ['2 a 3', '2 a 3'], ['3', '3'], ['4', '4'], ['5', '5']];
 // faixa de reps numa caixinha só: digitar 56 vira 5/6, 810 vira 8/10, 1215 vira 12/15
 function slash(digits, feeder) {
   const d = digits.slice(0, 4), a = d[0];
