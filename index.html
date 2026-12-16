@@ -138,9 +138,13 @@ textarea,.f input,.f select{width:100%;border:0;border-radius:14px;background:va
 .stats .bar{grid-column:1/-1}
 dialog .stats>div:not(.bar){background:var(--field)}
 .tabs{position:fixed;inset:auto 0 0;background:#100c17;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
-.tabs nav{max-width:560px;margin:auto;display:grid;grid-template-columns:repeat(5,1fr)}
+.tabs nav{max-width:560px;margin:auto;display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
+@media (max-width:359px){.tabs nav a{font-size:10.5px}}
+.me{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+.me button{border:0;background:var(--card);border-radius:18px;padding:14px 8px;font-size:13px;color:var(--soft);text-align:center}
+.me b{display:block;font-size:19px;letter-spacing:-.02em;line-height:1.3;color:var(--ink);font-variant-numeric:tabular-nums}
 .tabs a{display:grid;justify-items:center;gap:3px;padding:8px 0 9px;color:var(--soft);text-decoration:none;font-size:12px;font-weight:600}
-.tabs svg{width:56px;height:30px;padding:4px 0;border-radius:15px}
+.tabs svg{width:min(56px,94%);height:30px;padding:4px 0;border-radius:15px}
 .tabs a[aria-current]{color:var(--ink)}
 .tabs a[aria-current] svg{background:var(--accent);color:#fff}
 dialog{border:0;border-radius:28px;background:var(--card);color:var(--ink);padding:24px 20px 20px;width:min(440px,calc(100vw - 24px));max-width:none;max-height:88dvh;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
@@ -150,6 +154,8 @@ dialog h2{margin-bottom:16px;font-size:22px;letter-spacing:-.02em}
 .f label{display:grid;gap:6px;font-size:14px;font-weight:600;color:var(--soft);min-width:0}
 .f input,.f select{color:var(--ink);font-size:17px;font-weight:600}
 .f [hidden]{display:none}
+.clock{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:-8px 0 16px;font-size:14px;color:var(--soft)}
+.clock input{border:0;border-radius:12px;background:var(--field);min-height:44px;padding:0 12px;font-weight:700;font-size:16px;font-variant-numeric:tabular-nums}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end}
 
 .f fieldset{border:0;margin:0;padding:0;min-width:0}
@@ -188,6 +194,8 @@ dialog h2{margin-bottom:16px;font-size:22px;letter-spacing:-.02em}
 .diff{text-align:right}
 .diff small{display:block;font-size:12px;font-weight:600}
 .diff[data-dir="0"]{color:var(--soft)}
+[data-goal="1"]{color:var(--ok)}
+[data-goal="-1"]{color:#ffc56e}
 .wdays{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-bottom:20px}
 .wdays p{grid-column:1/-1;color:var(--soft);font-size:14px}
 .wdays p b{color:var(--ink)}
@@ -211,7 +219,7 @@ dialog h2{margin-bottom:16px;font-size:22px;letter-spacing:-.02em}
 /* ---------- dados ---------- */
 // não trocar: é onde os treinos já estão salvos (o app se chamava Meu Treino)
 const KEY = 'meu-treino-v1';
-const blank = () => ({version:2, splits:[], currentSplit:null, workouts:[], sessions:[], cardios:[]});
+const blank = () => ({version:2, splits:[], currentSplit:null, workouts:[], sessions:[], cardios:[], weights:[], body:{}, goals:[]});
 const validDb = d => d && Array.isArray(d.workouts) && Array.isArray(d.sessions) &&
   d.workouts.every(w => w && w.id && typeof w.name === 'string' && Array.isArray(w.exercises)) &&
   d.sessions.every(s => s && s.id && Array.isArray(s.entries) && s.entries.every(e => e && typeof e.name === 'string' && Array.isArray(e.sets)));
@@ -228,6 +236,11 @@ function migrate(d) {
   const n = v => Number.isFinite(v) && v > 0 ? v : null, str = v => typeof v === 'string' ? v : '';
   d.cardios = (Array.isArray(d.cardios) ? d.cardios : []).filter(c => c && c.id && Number.isFinite(c.at) && str(c.name).trim()).map(c =>
     ({id:String(c.id), at:c.at, name:c.name, by:c.by === 'r' ? 'r' : 't', min:n(c.min), km:n(c.km), rounds:n(c.rounds), round:n(c.round), rest:c.rest === 0 ? 0 : n(c.rest), pace:str(c.pace).replace(/[^\p{L} ]/gu, ''), note:str(c.note)}));
+  // corpo: um peso por dia {id, at, kg}; altura em cm e idade
+  d.weights = (Array.isArray(d.weights) ? d.weights : []).filter(x => x && x.id && Number.isFinite(x.at) && n(x.kg)).map(x => ({id:String(x.id), at:x.at, kg:x.kg}));
+  d.body = {height:n(d.body?.height), age:n(d.body?.age)};
+  // objetivos, do mais velho para o mais novo: {type, at}. Vale o último
+  d.goals = (Array.isArray(d.goals) ? d.goals : []).filter(x => x && ['massa', 'secar', 'manter'].includes(x.type) && Number.isFinite(x.at)).map(x => ({type:x.type, at:x.at})).sort((a, b) => a.at - b.at);
   d.version = 2;
   return d;
 }
@@ -328,7 +341,7 @@ const I = {
   bar:'<path d="M2 12h20M6 6v12M18 6v12M9 8v8M15 8v8"/>', cal:'<path d="M4 6h16v14H4zM4 11h16M8 3v4M16 3v4"/>',
   next:'<path d="M9 5l7 7-7 7"/>', plus:'<path d="M12 5v14M5 12h14"/>', play:'<path d="M8 5l11 7-11 7z"/>', split:'<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',
   share:'<path d="M12 15V4M8 8l4-4 4 4M5 13v7h14v-7"/>', paste:'<path d="M8 5H5v16h14V5h-3M8 3h8v4H8zM9 13h6M9 17h4"/>',
-  pulse:'<path d="M3 12h4l3-7 4 14 3-7h4"/>', chart:'<path d="M4 19l5-7 4 3 7-10"/>', disk:'<path d="M12 4v11M7 10l5 5 5-5M4 20h16"/>'
+  body:'<circle cx="12" cy="7" r="3.5"/><path d="M5 21c0-5 3-8 7-8s7 3 7 8"/>', pulse:'<path d="M3 12h4l3-7 4 14 3-7h4"/>', chart:'<path d="M4 19l5-7 4 3 7-10"/>', disk:'<path d="M12 4v11M7 10l5 5 5-5M4 20h16"/>'
 };
 const svg = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
 const ib = (act, icon, label, extra = '') => `<button class="icon" data-act="${act}" aria-label="${esc(label)}" ${extra}>${svg(icon)}</button>`;
@@ -645,6 +658,44 @@ function vCardio(name) {
   }).join('')}</div>`;
 }
 
+/* ---------- corpo ---------- */
+const weights = () => [...db.weights].sort((a, b) => b.at - a.at);
+const kgDiff = (a, b) => { const x = Math.round((b.kg - a.kg) * 10) / 10; return x ? `${x > 0 ? '+' : '−'}${fmt(Math.abs(x))} kg` : 'Igual'; };
+// subir ou descer é bom dependendo do objetivo: 1 a favor, -1 contra, 0 sem cor
+const GOALS = {massa:'Ganhar massa', secar:'Emagrecer', manter:'Manter o peso'};
+const dayEnd = t => new Date(t).setHours(23, 59, 59, 999);
+const goalOn = t => db.goals.findLast(g => g.at <= dayEnd(t)); // o objetivo que valia naquele dia
+const goalDir = (g, a, b) => { const x = Math.sign(Math.round((b.kg - a.kg) * 10)); return !g || g.type === 'manter' ? 0 : g.type === 'massa' ? x : -x || 0; };
+const askGoal = () => ask(`<h2>Qual é seu objetivo agora?</h2><div class="stack">${Object.entries(GOALS).map(([k, t]) => `<button class="btn ${db.goals.at(-1)?.type === k ? 'main' : ''}" value="${k}">${t}</button>`).join('')}<button class="btn bad" style="color:var(--soft)" value="cancel">Cancelar</button></div>`);
+function setGoal(type) {
+  if (db.goals.at(-1)?.type === type) return;
+  db.goals = db.goals.filter(g => !sameDay(g.at, Date.now())); // mudou de ideia no mesmo dia: vale o último
+  if (db.goals.at(-1)?.type !== type) db.goals.push({type, at:Date.now()});
+  commit();
+}
+// progresso desde que o objetivo atual começou. Parte do último peso anotado até aquele dia
+function goalCard(list) {
+  const g = db.goals.at(-1), now = list[0], first = list.at(-1), from = g && list.find(x => x.at <= dayEnd(g.at)) || first;
+  const total = from !== first ? `<p class="line num"><span>Desde o primeiro peso, ${dayY(first.at)}</span><b>${kgDiff(first, now)}</b></p>` : '';
+  if (from === now) return `<section class="card prog"><p class="soft">${g ? `Objetivo: ${GOALS[g.type].toLowerCase()}. ` : ''}Anote em outro dia para ver quanto mudou.</p>${total}</section>`;
+  const d = Math.abs(now.kg - from.kg), dir = g && g.type === 'manter' ? (d <= 2 ? 1 : -1) : goalDir(g, from, now);
+  const say = !g ? '' : g.type === 'manter' ? (dir > 0 ? 'Peso mantido' : 'Saiu mais de 2 kg do peso que você quer manter') : dir > 0 ? 'No caminho do seu objetivo' : dir < 0 ? 'Por enquanto, indo para o outro lado' : 'Ainda não mudou';
+  return `<section class="card prog"><p class="soft">${g ? `Desde que o objetivo é ${GOALS[g.type].toLowerCase()}` : 'Desde o começo'}</p><p class="big num" data-goal="${dir}">${kgDiff(from, now)}</p>${say ? `<p>${say}</p>` : ''}
+    <p class="line num"><span>Começou em ${dayY(from.at)}</span><b>${fmt(from.kg)} kg</b></p><p class="line num"><span>Último, ${dayY(now.at)}</span><b>${fmt(now.kg)} kg</b></p>${total}</section>`;
+}
+function vCorpo() {
+  const list = weights(), now = list[0], {height, age} = db.body, today = now && sameDay(now.at, Date.now());
+  let h = `<div class="top"><h1>Corpo</h1></div><div class="me"><button data-act="newweight"><b>${now ? `${fmt(now.kg)} kg` : '–'}</b>Peso</button><button data-act="editbody"><b>${height ? `${(height / 100).toLocaleString('pt-BR', {minimumFractionDigits:2})} m` : '–'}</b>Altura</button><button data-act="editbody"><b>${age ? `${age} anos` : '–'}</b>Idade</button></div>
+    <div class="list"><button class="item" data-act="goal"><span class="grow"><span class="soft">Objetivo</span><b>${db.goals.length ? GOALS[db.goals.at(-1).type] : 'Escolher objetivo'}</b></span>${svg('next')}</button></div>
+    <button class="btn main" data-act="newweight" style="margin-bottom:20px">${svg(today ? 'edit' : 'plus')}${today ? 'Mudar o peso de hoje' : 'Anotar peso de hoje'}</button>`;
+  if (!now) return h + `<div class="empty"><b>Nenhum peso ainda</b>Anote seu peso de vez em quando para ver no gráfico quanto mudou.</div>`;
+  if (list.length > 1) {
+    h += goalCard(list) +
+      drawChart('Peso (kg)', list.map(x => ({at:x.at, v:x.kg, txt:`${fmt(x.kg)} kg`})), 2);
+  } else h += `<section class="card"><p class="soft">Anote em outro dia para o gráfico aparecer.</p></section>`;
+  return h + `<h2 class="sub" style="margin-top:24px">Dias anotados</h2><div class="list">${list.map((x, i) => `<button class="item" data-act="weight" data-id="${esc(x.id)}"><span class="grow"><b class="num">${fmt(x.kg)} kg</b><span class="soft num">${cap(WEEK[new Date(x.at).getDay()])}, ${dayY(x.at)}</span></span>${list[i + 1] ? `<span class="diff num" ${goalDir(goalOn(x.at), list[i + 1], x) ? `data-goal="${goalDir(goalOn(x.at), list[i + 1], x)}"` : 'data-dir="0"'}>${kgDiff(list[i + 1], x)}</span>` : ''}${svg('next')}</button>`).join('')}</div>`;
+}
+
 // com dia da semana marcado, vem o de hoje (se ainda não fez) ou o próximo da semana.
 // sem dia marcado, segue a ordem da divisão: depois do último treino feito vem o próximo
 function nextPlanned(sp) {
@@ -729,6 +780,34 @@ function vEditar(id) {
     ${w.exercises.length ? `<button class="btn main" data-act="back2split">Pronto</button>` : ''}<button class="btn bad" data-act="delwk">Excluir treino</button></div>`;
 }
 
+// hora de início e fim. O app preenche com a hora do toque, e a pessoa muda se quiser
+const hhmm = t => new Date(t).toTimeString().slice(0, 5);
+const setClock = (day, v, add = 0) => { const d = new Date(day), [h, m] = v.split(':'); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + add, +h, +m).getTime(); };
+// início: a última vez que deu essa hora (pode ser ontem, para treino que passa da meia-noite)
+function startAt(s, v) {
+  if (v === hhmm(s.start)) return s.start;
+  if (Date.now() - s.start > 864e5) return setClock(s.start, v);
+  const t = setClock(Date.now(), v);
+  return t > Date.now() ? setClock(Date.now(), v, -1) : t;
+}
+const endAt = (start, v) => { const t = setClock(start, v); return t < setClock(start, hhmm(start)) ? setClock(start, v, 1) : Math.max(t, start); };
+const minutes = (a, b) => Math.max(0, Math.round((setClock(b, hhmm(b)) - setClock(a, hhmm(a))) / 6e4));
+const durTxt = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
+// só os treinos em que a hora foi confirmada ao terminar
+const timeTxt = s => s.timed && s.end ? `${hhmm(s.start)} às ${hhmm(s.end)} · ${durTxt(minutes(s.start, s.end))}` : '';
+function askTimes(s, left) {
+  const read = f => {
+    if (!f.a.value || !f.b.value) return 'Coloque a hora de início e de fim.';
+    const start = startAt(s, f.a.value), end = endAt(start, f.b.value);
+    return minutes(start, end) > 720 ? 'Deu mais de 12 horas de treino. Confira os horários.' : {start, end};
+  };
+  const res = ask(`<h2>Terminar treino</h2>${left ? `<p class="soft" style="margin-bottom:16px;font-size:16px">${plural(left, 'série não foi marcada e não vai', 'séries não foram marcadas e não vão')} para o histórico.</p>` : ''}
+  <div class="f" style="margin-bottom:12px"><div class="two"><label>Começou às<input type="time" name="a" value="${hhmm(s.start)}"></label><label>Terminou às<input type="time" name="b" value="${hhmm(Date.now())}"></label></div></div>
+  <p class="soft num" style="margin-bottom:16px" aria-live="polite"></p><p class="err" role="alert"></p><div class="row"><button class="btn" value="cancel">Voltar</button><button class="btn main" value="ok">Terminar</button></div>`, read);
+  const form = dlg.firstChild, show = () => { const r = read(form); form.querySelector('[aria-live]').innerHTML = r.start ? `Tempo de treino: <b style="color:var(--ink)">${durTxt(minutes(r.start, r.end))}</b>` : ''; form.querySelector('.err').textContent = ''; };
+  form.addEventListener('input', show); show();
+  return res;
+}
 const statsHtml = s => {
   const n = countSets(s.entries), t = plannedSets(s.entries);
   return `<p class="soft"><b>${n} de ${t}</b> ${t === 1 ? 'série feita' : 'séries feitas'}</p><div class="bar"><i style="width:${t ? n / t * 100 : 0}%"></i></div>`;
@@ -744,7 +823,7 @@ const setsHtml = e => e.sets.map((x, j) => [x, j]).filter(([x]) => isWork(x)).ma
 
 // treino já feito: só leitura, para ninguém mudar o passado sem querer
 function vFeito(s) {
-  return `<div class="top">${ib('goback', 'back', 'Voltar')}<h1>${esc(s.name)}<span class="kicker">${cap(WEEK[new Date(s.start).getDay()])}, ${dayY(s.start)}</span></h1></div>` +
+  return `<div class="top">${ib('goback', 'back', 'Voltar')}<h1>${esc(s.name)}<span class="kicker">${cap(WEEK[new Date(s.start).getDay()])}, ${dayY(s.start)}</span>${timeTxt(s) ? `<span class="kicker num">${timeTxt(s)}</span>` : ''}</h1></div>` +
     (s.note ? `<section class="card"><p class="soft">Anotação do treino</p><p style="overflow-wrap:anywhere;white-space:pre-line">${esc(s.note)}</p></section>` : '') +
     s.entries.filter(e => workSets(e).length).map(e => `<section class="card"><button class="exname" data-act="exhist" data-n="${esc(e.name)}">${esc(e.name)}</button>${recordHtml(s, e, 'rec up')}
       ${workSets(e).map((x, k) => `<p class="line num"><span>${k + 1}ª série</span><b>${setTxt(x)}</b></p>`).join('')}${e.note ? `<p class="soft" style="margin-top:8px;overflow-wrap:anywhere">Anotação: ${esc(e.note)}</p>` : ''}</section>`).join('') +
@@ -755,7 +834,7 @@ function vSessao(id) {
   const s = db.sessions.find(x => x.id === id);
   if (!s) return null;
   if (s.end) return vFeito(s);
-  let h = `<div class="top">${ib('home', 'back', 'Voltar')}<h1>${esc(s.name)}<span class="kicker">Em andamento, ${day(s.start)}</span></h1></div><div class="stats" id="stats">${statsHtml(s)}</div>`;
+  let h = `<div class="top">${ib('home', 'back', 'Voltar')}<h1>${esc(s.name)}<span class="kicker">Em andamento, ${day(s.start)}</span></h1></div><label class="clock">Começou às<input type="time" data-clock value="${hhmm(s.start)}"></label><div class="stats" id="stats">${statsHtml(s)}</div>`;
   s.entries.forEach((e, i) => {
     const last = exHistory(e.name, s.start)[0];
     const same = allSame(workRanges(e));
@@ -860,7 +939,7 @@ function vFeitos(id) { // um treino do histórico: exercícios e dias
     const x = exHistory(n);
     return `<button class="item" data-act="exhist" data-n="${esc(n)}"><span class="grow"><b>${esc(n)}</b><span class="soft num">${x.length ? `${day(x[0].session.start)}: ${setsTxt(x[0].sets)}` : 'Ainda sem registro'}</span></span>${x.length > 1 ? diffTag(topSet(x.at(-1)), topSet(x[0])) : ''}${svg('next')}</button>`;
   }).join('')}</div>`;
-  if (w.done.length) h += `<h2 class="sub" style="margin-top:24px">Dias treinados</h2><div class="list">${w.done.map(s => `<button class="item" data-act="open" data-id="${s.id}"><span class="grow"><b class="num">${cap(WEEK[new Date(s.start).getDay()])}, ${dayY(s.start)}</b>${s.note ? `<span class="soft">${esc(s.note)}</span>` : ''}</span>${svg('next')}</button>`).join('')}</div>`;
+  if (w.done.length) h += `<h2 class="sub" style="margin-top:24px">Dias treinados</h2><div class="list">${w.done.map(s => `<button class="item" data-act="open" data-id="${s.id}"><span class="grow"><b class="num">${cap(WEEK[new Date(s.start).getDay()])}, ${dayY(s.start)}</b>${timeTxt(s) ? `<span class="soft num" style="display:block">${timeTxt(s)}</span>` : ''}${s.note ? `<span class="soft">${esc(s.note)}</span>` : ''}</span>${svg('next')}</button>`).join('')}</div>`;
   return h;
 }
 
@@ -950,12 +1029,12 @@ function vBackup() {
   <div class="card stack"><h2>Recuperar uma cópia</h2><p>Escolha o arquivo que você guardou. Ele substitui o que está no app agora.</p><button class="btn" data-act="import">Escolher arquivo</button></div>`;
 }
 
-const TABS = [['treinos', 'Treinos', 'bar'], ['divisoes', 'Divisões', 'split'], ['cardio', 'Cardio', 'pulse'], ['historico', 'Histórico', 'cal'], ['exercicios', 'Exercícios', 'chart']];
+const TABS = [['treinos', 'Treinos', 'bar'], ['divisoes', 'Divisões', 'split'], ['cardio', 'Cardio', 'pulse'], ['historico', 'Histórico', 'cal'], ['exercicios', 'Exercícios', 'chart'], ['corpo', 'Corpo', 'body']];
 let lastHash = null, lastTab = '';
 function render() {
   const {page, id} = route();
   ghostCache = {}; charts = [];
-  const views = {treinos:vTreinos, divisoes:vDivisoes, divisao:vDivisao, editar:vEditar, sessao:vSessao, historico:vHistorico, feitos:vFeitos, exercicios:vExercicios, exercicio:vExercicio, backup:vBackup, cardio:vCardio};
+  const views = {treinos:vTreinos, divisoes:vDivisoes, divisao:vDivisao, editar:vEditar, sessao:vSessao, historico:vHistorico, feitos:vFeitos, exercicios:vExercicios, exercicio:vExercicio, backup:vBackup, cardio:vCardio, corpo:vCorpo};
   const html = views[page] ? views[page](id) : null;
   if (html === null) { location.replace('#/treinos'); return; }
   const y = location.hash === lastHash ? scrollY : 0;
@@ -993,6 +1072,32 @@ const acts = {
     if (r.del) { if (!await confirmar('Excluir cardio?', `${c.name}, ${cardioTxt(c)}. Não dá para desfazer.`, 'Excluir', true)) return; db.cardios = db.cardios.filter(x => x !== c); if (route().id && !db.cardios.some(x => norm(x.name) === norm(route().id))) { save(); go('/cardio'); return; } }
     else if (today) Object.assign(c, r);
     commit();
+  },
+  async goal() { const r = await askGoal(); if (r) setGoal(r); },
+  async newweight() { // um peso por dia: anotar de novo no mesmo dia troca o de hoje
+    if (!db.goals.length) { const g = await askGoal(); if (!g) return; setGoal(g); } // o objetivo vem antes
+    const old = db.weights.find(x => sameDay(x.at, Date.now()));
+    const r = await ask(`<h2>Peso de hoje</h2><div class="f"><label>Peso (kg)<input name="kg" inputmode="decimal" autocomplete="off" maxlength="6" value="${inp(old?.kg)}"></label></div><p class="err" role="alert"></p><div class="row"><button class="btn" value="cancel">Cancelar</button><button class="btn main" value="ok">Salvar</button></div>${old ? '<button class="btn bad" style="margin-top:8px" value="del">Excluir o peso de hoje</button>' : ''}`,
+      (f, v) => { if (v === 'del') return {del:true}; const kg = num(f.kg.value); return !kg ? 'Coloque seu peso.' : kg < 20 || kg > 400 ? 'Confira o peso: ele é em kg.' : {kg:Math.round(kg * 100) / 100}; });
+    if (!r) return;
+    if (r.del) db.weights = db.weights.filter(x => x !== old);
+    else if (old) { old.kg = r.kg; old.at = Date.now(); }
+    else db.weights.push({id:uid(), at:Date.now(), kg:r.kg});
+    commit();
+  },
+  async weight(d) { // os antigos, só excluir
+    const x = db.weights.find(x => x.id === d.id); if (!x) return;
+    if (sameDay(x.at, Date.now())) return acts.newweight();
+    const r = await ask(`<h2 class="num">${fmt(x.kg)} kg</h2><p class="soft" style="margin-bottom:16px">${cap(WEEK[new Date(x.at).getDay()])}, ${dayY(x.at)}</p><button class="btn main" value="ok">Fechar</button><button class="btn bad" style="margin-top:8px" value="del">Excluir este peso</button>`);
+    if (r === 'del' && await confirmar('Excluir este peso?', `${fmt(x.kg)} kg, de ${dayY(x.at)}. Não dá para desfazer.`, 'Excluir', true)) { db.weights = db.weights.filter(y => y !== x); commit(); }
+  },
+  async editbody() {
+    const b = db.body, r = await ask(`<h2>Seus dados</h2><div class="f"><div class="two"><label>Altura (cm)<input name="h" inputmode="decimal" autocomplete="off" maxlength="5" value="${inp(b.height)}" placeholder="Ex.: 175"></label><label>Idade<input name="i" inputmode="numeric" autocomplete="off" maxlength="3" value="${inp(b.age)}"></label></div></div><p class="err" role="alert"></p><div class="row"><button class="btn" value="cancel">Cancelar</button><button class="btn main" value="ok">Salvar</button></div>`, f => {
+      let h = num(f.h.value); if (h && h < 3) h *= 100; // aceita 1,75 também
+      const age = int(f.i.value); h = h ? Math.round(h) : null;
+      return h && (h < 80 || h > 250) ? 'Confira a altura: ela é em centímetros.' : age && age > 120 ? 'Confira a idade.' : {height:h, age:age || null};
+    });
+    if (r) { db.body = r; commit(); }
   },
   async newsplit() {
     const r = await askName('Nova divisão', '', 'Ex.: ABC, Superior e inferior'); if (!r) return;
@@ -1102,16 +1207,16 @@ const acts = {
   async finish(d, s) {
     const n = countSets(s.entries), total = plannedSets(s.entries);
     if (!n) { await ask(`<h2>Nenhuma série marcada</h2><p style="margin-bottom:16px">Anote pelo menos uma série, ou use "Descartar treino".</p><button class="btn main" value="ok">Entendi</button>`); return; }
-    if (n < total && !await confirmar('Terminar treino?', `${plural(total - n, 'série não foi marcada e não vai', 'séries não foram marcadas e não vão')} para o histórico.`, 'Terminar')) return;
+    const times = await askTimes(s, Math.max(0, total - n)); if (!times) return;
     for (const e of s.entries) {
       const all = e.sets.filter(isWork), kept = workSets(e);
       e.ranges = kept.map(x => rangeAt(e, all.indexOf(x))); // cada série leva a própria meta
       e.sets = kept;
     }
     s.entries = s.entries.filter(e => e.sets.length);
-    s.end = Date.now(); save();
+    s.start = times.start; s.end = times.end; s.timed = true; save();
     const late = backupLate();
-    const c = await ask(`<h2>Treino salvo</h2><div class="got did">${doneHtml(s)}</div>${late ? `<div class="remind"><b>Hora de fazer backup</b>${late} Guarde uma cópia no WhatsApp ou no Drive para não perder suas cargas.</div>
+    const c = await ask(`<h2>Treino salvo</h2><p class="num" style="margin:-8px 0 14px;color:var(--lilac);font-weight:700">${timeTxt(s)}</p><div class="got did">${doneHtml(s)}</div>${late ? `<div class="remind"><b>Hora de fazer backup</b>${late} Guarde uma cópia no WhatsApp ou no Drive para não perder suas cargas.</div>
       <div class="stack"><button class="btn main" value="backup">Salvar cópia</button><button class="btn" value="ok">Agora não</button></div>` : '<button class="btn main" value="ok">Fechar</button>'}`);
     location.replace('#/treinos');
     if (c === 'backup') acts.export();
@@ -1157,7 +1262,7 @@ app.addEventListener('click', ev => {
   acts[b.dataset.act](b.dataset, ...ctx(b), b);
 });
 app.addEventListener('input', ev => {
-  const t = ev.target, [s, i, j] = ctx(t); if (!s || !s.entries) return;
+  const t = ev.target, [s, i, j] = ctx(t); if (!s || !s.entries || 'clock' in t.dataset) return;
   if (t.classList.contains('note')) (s.entries[i] || s).note = t.value; // fora de um exercício, é a do treino
   else if (t.dataset.k) {
     const x = s.entries[i].sets[j];
@@ -1168,11 +1273,14 @@ app.addEventListener('input', ev => {
   save();
 });
 app.addEventListener('change', ev => { // terminou de digitar as reps: já conta como feita
-  const t = ev.target; if (t.dataset.k !== 'r' || !t.isConnected) return;
+  const t = ev.target;
+  if ('clock' in t.dataset) { const [s] = ctx(t); if (t.value) { s.start = startAt(s, t.value); save(); } return; }
+  if (t.dataset.k !== 'r' || !t.isConnected) return;
   const [s, i, j] = ctx(t), x = s.entries[i].sets[j];
   if (x.r) { x.w ??= ghost(s, s.entries[i], i, j).w; x.done = true; save(); }
   refreshSets(s, i);
 });
+app.addEventListener('focusout', ev => { if ('clock' in ev.target.dataset && !ev.target.value) ev.target.value = hhmm(ctx(ev.target)[0].start); });
 // ao editar, tocar no número já seleciona: é só digitar por cima
 dlg.addEventListener('focusin', ev => { if (ev.target.inputMode === 'numeric') ev.target.select(); });
 app.addEventListener('focusin', ev => { if (ev.target.dataset.k) ev.target.select(); });
