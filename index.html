@@ -216,10 +216,11 @@ dialog h2{margin-bottom:16px;font-size:22px;letter-spacing:-.02em}
 /* ---------- dados ---------- */
 // não trocar: é onde os treinos já estão salvos (o app se chamava Meu Treino)
 const KEY = 'meu-treino-v1';
-const blank = () => ({version:2, splits:[], currentSplit:null, workouts:[], sessions:[], cardios:[], weights:[], body:{}, goals:[]});
+const blank = () => ({version:2, splits:[], currentSplit:null, workouts:[], sessions:[], cardios:[], cards:[], weights:[], body:{}, goals:[]});
 const validDb = d => d && Array.isArray(d.workouts) && Array.isArray(d.sessions) &&
   d.workouts.every(w => w && w.id && typeof w.name === 'string' && Array.isArray(w.exercises)) &&
   d.sessions.every(s => s && s.id && Array.isArray(s.entries) && s.entries.every(e => e && typeof e.name === 'string' && Array.isArray(e.sets)));
+const norm = s => s.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
 // dados da versão sem divisões: os treinos soltos vão para uma divisão só
 function migrate(d) {
   if (!Array.isArray(d.splits)) d.splits = [];
@@ -233,6 +234,9 @@ function migrate(d) {
   const n = v => Number.isFinite(v) && v > 0 ? v : null, str = v => typeof v === 'string' ? v : '';
   d.cardios = (Array.isArray(d.cardios) ? d.cardios : []).filter(c => c && c.id && Number.isFinite(c.at) && str(c.name).trim()).map(c =>
     ({id:String(c.id), at:c.at, name:c.name, by:c.by === 'r' ? 'r' : 't', min:n(c.min), km:n(c.km), rounds:n(c.rounds), round:n(c.round), rest:c.rest === 0 ? 0 : n(c.rest), pace:str(c.pace).replace(/[^\p{L} ]/gu, ''), note:str(c.note)}));
+  // cards do cardio: {id, name, by}. Registro de antes dos cards ganha o dele
+  d.cards = (Array.isArray(d.cards) ? d.cards : []).filter(x => x && x.id && str(x.name).trim()).map(x => ({id:String(x.id), name:x.name, by:x.by === 'r' ? 'r' : 't'}));
+  for (const c of [...d.cardios].sort((a, b) => b.at - a.at)) if (!d.cards.some(x => norm(x.name) === norm(c.name))) d.cards.push({id:'card-' + c.id, name:c.name, by:c.by});
   // corpo: um peso por dia {id, at, kg}; altura em cm e idade
   d.weights = (Array.isArray(d.weights) ? d.weights : []).filter(x => x && x.id && Number.isFinite(x.at) && n(x.kg)).map(x => ({id:String(x.id), at:x.at, kg:x.kg}));
   d.body = {height:n(d.body?.height), age:n(d.body?.age)};
@@ -261,7 +265,6 @@ function save() {
   }
 }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const norm = s => s.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num = v => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : null; };
 const int = v => { const n = num(v); return n === null ? null : Math.round(n); };
@@ -582,57 +585,61 @@ const cardioRecord = c => { const old = cardioBefore(c); return old.length > 0 &
 const cardioBest = list => list.reduce((b, c) => cardioDiff(b, c).dir > 0 ? c : b);
 const cardioShort = c => c.by === 'r' ? `${c.rounds} × ${secTxt(c.round)}` : c.km ? `${fmt(c.km)} km em ${c.min} min` : `${c.min} min`;
 
-function askCardio(c) {
-  const names = [...CARDIOS.map(x => x[0])];
-  for (const x of cardios()) if (!names.some(n => norm(n) === norm(x.name))) names.push(x.name); // os que a pessoa criou
-  const opts = (list, v, txt) => `<option value="" ${v === null || v === undefined ? 'selected' : ''}></option>` + list.map(x => `<option value="${esc(x)}" ${x === v ? 'selected' : ''}>${esc(txt(x))}</option>`).join('');
-  const withOld = (list, v) => v === null || v === undefined || list.includes(v) ? list : [...list, v].sort((a, b) => a - b);
-  const e = c || {}, res = ask(`<h2>${c ? 'Editar cardio' : 'Anotar cardio'}</h2><div class="f">
-  <label>Qual cardio<select name="t">${opts(names, names.find(n => norm(n) === norm(e.name || '')), x => x)}<option value="+">Outro, vou escrever o nome</option></select></label>
-  <label data-f="n">Nome<input name="n" autocomplete="off" maxlength="40" placeholder="Ex.: Futebol"></label>
-  <p class="soft num" data-f="last"></p>
-  <label data-f="by">Contar por<select name="by"><option value="t">Tempo</option><option value="r">Rounds</option></select></label>
-  <div class="two" data-f="t"><label>Tempo (minutos)<input name="min" inputmode="numeric" autocomplete="off" maxlength="3" value="${inp(e.min)}"></label><label data-f="km">Distância (km)<input name="km" inputmode="decimal" autocomplete="off" maxlength="6" value="${inp(e.km)}" placeholder="opcional"></label></div>
-  <div class="two" data-f="r"><label>Rounds<input name="rounds" inputmode="numeric" autocomplete="off" maxlength="2" value="${inp(e.rounds)}"></label><label>Tempo do round<select name="round">${opts(withOld(ROUND, e.round), e.round, secTxt)}</select></label></div>
-  <label data-f="r">Descanso entre os rounds<select name="rest">${opts(withOld(REST, e.rest), e.rest, x => x ? secTxt(x) : 'Sem descanso')}</select></label>
-  <label data-f="p">Ritmo<select name="pace">${opts(PACES, e.pace || null, x => x === 'Intervalado' ? 'Intervalado (forte e leve)' : x)}</select></label>
-  <label data-f="p">Anotação<input name="note" autocomplete="off" maxlength="300" value="${esc(e.note)}" placeholder="opcional"></label></div>
-  <p class="err" role="alert"></p><div class="row"><button class="btn" value="cancel">Cancelar</button><button class="btn main" value="ok">Salvar</button></div>${c ? '<button class="btn bad" style="margin-top:8px" value="del">Excluir cardio</button>' : ''}`,
-  (f, v) => {
-    if (v === 'del') return {del:true};
-    const name = f.t.value === '+' ? f.n.value.trim() : f.t.value, by = f.by.value, min = int(f.min.value), rounds = int(f.rounds.value);
-    if (!name) return f.t.value ? 'Escreva o nome do cardio.' : 'Escolha qual cardio foi.';
-    if (by === 't' && !min) return 'Coloque o tempo em minutos.';
-    if (by === 'r' && !rounds) return 'Coloque quantos rounds.';
-    if (by === 'r' && !f.round.value) return 'Escolha o tempo do round.';
-    if (!f.pace.value) return 'Escolha o ritmo.';
-    return {name, by, min:by === 't' ? min : null, km:by === 't' && !f.km.closest('[data-f]').hidden ? num(f.km.value) || null : null,
-      rounds:by === 'r' ? rounds : null, round:by === 'r' ? +f.round.value : null, rest:by === 'r' && f.rest.value !== '' ? +f.rest.value : null, pace:f.pace.value, note:f.note.value.trim()};
+// cada cardio é um card, como uma divisão: {id, name, by}. Os registros se ligam a ele pelo nome
+const cardOf = name => db.cards.find(x => norm(x.name) === norm(name));
+const doneOf = k => cardios().filter(c => norm(c.name) === norm(k.name));
+const selOpts = (list, v, txt) => `<option value="" ${v === null || v === undefined ? 'selected' : ''}></option>` + list.map(x => `<option value="${esc(x)}" ${x === v ? 'selected' : ''}>${esc(txt(x))}</option>`).join('');
+const BY = {t:'Tempo', r:'Rounds'};
+// criar um card: escolhe da lista ou escreve o nome
+function askCard() {
+  const names = CARDIOS.map(x => x[0]).filter(n => !cardOf(n));
+  const res = ask(`<h2>Novo cardio</h2><div class="f"><label>Qual cardio<select name="t">${selOpts(names, null, x => x)}<option value="+">Outro, vou escrever o nome</option></select></label>
+  <label data-f="n" hidden>Nome<input name="n" autocomplete="off" maxlength="40" placeholder="Ex.: Futebol"></label>
+  <label data-f="by" hidden>Contar por<select name="by"><option value="t">Tempo</option><option value="r">Rounds</option></select></label></div>
+  <p class="err" role="alert"></p><div class="row"><button class="btn" value="cancel">Cancelar</button><button class="btn main" value="ok">Criar</button></div>`, f => {
+    const name = f.t.value === '+' ? f.n.value.trim() : f.t.value;
+    if (!name) return f.t.value ? 'Escreva o nome do cardio.' : 'Escolha qual cardio.';
+    return cardOf(name) ? `Você já tem um card de ${cardOf(name).name}.` : {name, by:f.by.value};
   });
-  const form = dlg.firstChild, show = (k, on) => form.querySelectorAll(`[data-f=${k}]`).forEach(el => { el.hidden = !on; });
-  // só aparece o que serve para o cardio escolhido
-  const draw = pick => {
-    const t = form.t.value, kind = CARDIOS.find(x => x[0] === t), last = t && t !== '+' && cardios().find(x => x !== c && norm(x.name) === norm(t));
-    if (pick) form.by.value = last ? last.by : kind ? kind[1] : 't';
-    const by = form.by.value;
-    show('n', t === '+'); show('by', t); show('t', t && by === 't'); show('r', t && by === 'r'); show('km', !kind || kind[2]); show('p', t); show('last', last);
-    if (last) form.querySelector('[data-f=last]').textContent = `Última vez, ${day(last.at)}: ${cardioTxt(last)}`;
+  const form = dlg.firstChild;
+  form.t.onchange = () => {
+    const own = form.t.value === '+', kind = CARDIOS.find(x => x[0] === form.t.value);
+    form.querySelector('[data-f=n]').hidden = !own; form.querySelector('[data-f=by]').hidden = !form.t.value;
+    form.by.value = kind ? kind[1] : 't';
+    if (own) form.n.focus();
   };
-  form.t.onchange = () => { draw(true); if (form.t.value === '+') form.n.focus(); };
-  form.by.onchange = () => draw();
-  if (c) form.by.value = c.by;
-  draw();
   return res;
 }
-const cardioTypes = () => cardios().filter((c, i, all) => all.findIndex(x => norm(x.name) === norm(c.name)) === i);
-// aba do cardio: o de hoje, a lista dos tipos e, dentro de cada um, o progresso e os dias
-function vCardio(name) {
-  const all = cardios();
-  if (name) {
-    const list = all.filter(c => norm(c.name) === norm(name));
-    if (!list.length) return null;
+// anotar um dia no card k, ou mudar o registro c
+function askCardio(k, c) {
+  const withOld = (list, v) => v === null || v === undefined || list.includes(v) ? list : [...list, v].sort((a, b) => a - b);
+  const by = c ? c.by : k.by, kind = CARDIOS.find(x => norm(x[0]) === norm(k.name)), last = doneOf(k).find(x => x !== c), e = c || {}, dist = !kind || kind[2] || e.km;
+  return ask(`<h2>${c ? 'Editar' : 'Anotar'} ${esc(k.name)}</h2><div class="f">${last ? `<p class="soft num">Última vez, ${day(last.at)}: ${cardioTxt(last)}</p>` : ''}
+  ${by === 't' ? `<div class="${dist ? 'two' : ''}"><label>Tempo (minutos)<input name="min" inputmode="numeric" autocomplete="off" maxlength="3" value="${inp(e.min)}"></label>${dist ? `<label>Distância (km)<input name="km" inputmode="decimal" autocomplete="off" maxlength="6" value="${inp(e.km)}" placeholder="opcional"></label>` : ''}</div>`
+    : `<div class="two"><label>Rounds<input name="rounds" inputmode="numeric" autocomplete="off" maxlength="2" value="${inp(e.rounds)}"></label><label>Tempo do round<select name="round">${selOpts(withOld(ROUND, e.round), e.round, secTxt)}</select></label></div>
+  <label>Descanso entre os rounds<select name="rest">${selOpts(withOld(REST, e.rest), e.rest, x => x ? secTxt(x) : 'Sem descanso')}</select></label>`}
+  <label>Ritmo<select name="pace">${selOpts(PACES, e.pace || null, x => x === 'Intervalado' ? 'Intervalado (forte e leve)' : x)}</select></label>
+  <label>Anotação<input name="note" autocomplete="off" maxlength="300" value="${esc(e.note)}" placeholder="opcional"></label></div>
+  <p class="err" role="alert"></p><div class="row"><button class="btn" value="cancel">Cancelar</button><button class="btn main" value="ok">${c ? 'Salvar' : 'Anotar'}</button></div>${c ? '<button class="btn bad" style="margin-top:8px" value="del">Excluir este registro</button>' : ''}`,
+  (f, v) => {
+    if (v === 'del') return {del:true};
+    const t = by === 't', min = t && int(f.min.value), rounds = !t && int(f.rounds.value);
+    if (t && !min) return 'Coloque o tempo em minutos.';
+    if (!t && !rounds) return 'Coloque quantos rounds.';
+    if (!t && !f.round.value) return 'Escolha o tempo do round.';
+    if (!f.pace.value) return 'Escolha o ritmo.';
+    return {name:k.name, by, min:min || null, km:t && f.km ? num(f.km.value) || null : null, rounds:rounds || null, round:t ? null : +f.round.value,
+      rest:!t && f.rest.value !== '' ? +f.rest.value : null, pace:f.pace.value, note:f.note.value.trim()};
+  });
+}
+// aba do cardio: um card para cada, e dentro dele o progresso, o gráfico e os dias
+function vCardio(id) {
+  if (id) {
+    const k = db.cards.find(x => x.id === id); if (!k) return null;
+    const list = doneOf(k);
+    let h = `<div class="top">${ib('cards', 'back', 'Voltar')}<h1><span class="kicker">Cardio</span>${esc(k.name)}</h1>${ib('editcard', 'edit', 'Editar ' + k.name, `data-id="${esc(k.id)}"`)}</div><button class="btn main" data-act="newcardio" data-id="${esc(k.id)}" style="margin-bottom:20px">${svg('plus')}Anotar ${esc(k.name)}</button>`;
+    if (!list.length) return h + `<div class="empty"><b>Ainda sem registro</b>Anote o primeiro dia. A partir do segundo, aparecem o progresso e o gráfico.</div>`;
     const first = list.at(-1), now = list[0], d = cardioDiff(first, now), best = cardioBest([...list].reverse()), km = list.filter(c => c.km), r = list.every(c => c.by === 'r');
-    let h = `<div class="top">${ib('goback', 'back', 'Voltar')}<h1><span class="kicker">Cardio</span>${esc(now.name)}</h1></div>`;
     const pts = (l, v) => l.map(c => ({at:c.at, v:v(c), txt:cardioTxt(c)}));
     if (list.length > 1) {
       h += `<section class="card prog"><p class="soft">Seu progresso</p><p class="big num" data-dir="${d.dir}">${d.short}${d.pct ? ` <small>${d.pct}</small>` : ''}</p>${d.extra ? `<p>${d.extra}</p>` : ''}
@@ -647,12 +654,12 @@ function vCardio(name) {
       const x = cardioDiff(old, c); return `<span class="diff num" data-dir="${x.dir}">${x.short}</span>`;
     });
   }
-  const types = cardioTypes(), today = all.filter(c => sameDay(c.at, Date.now())).reverse(), add = `<button class="btn main" data-act="newcardio" style="margin-bottom:24px">${svg('plus')}Anotar cardio</button>`;
-  if (!all.length) return `<div class="top"><h1>Cardio</h1></div><div class="empty"><b>Nenhum cardio ainda</b>Anote esteira, bicicleta, box por round e outros.</div>${add}`;
-  return `<div class="top"><h1>Cardio</h1></div>${add}${today.length ? `<h2 class="sub">Hoje</h2>${cardioRows(today, c => c.name)}<div style="height:12px"></div>` : ''}<h2 class="sub">Histórico e progresso</h2><div class="list">${types.map(c => {
-    const same = all.filter(x => norm(x.name) === norm(c.name));
-    return `<button class="item" data-act="cardiotype" data-n="${esc(c.name)}"><span class="grow"><b>${esc(c.name)}</b><span class="soft num">Último: ${day(c.at)}</span></span><span class="val num">${cardioShort(cardioBest(same.reverse()))}</span>${svg('next')}</button>`;
-  }).join('')}</div>`;
+  const add = cls => `<button class="btn ${cls}" data-act="newcard">${svg('plus')}Novo cardio</button>`;
+  if (!db.cards.length) return `<div class="top"><h1>Cardio</h1></div><div class="empty">${RINGS}<b>Nenhum cardio ainda</b>Crie um card para cada cardio que você faz, como Box ou Esteira. Cada um tem o próprio progresso.</div>${add('main')}`;
+  return `<div class="top"><h1>Cardio</h1></div>` + db.cards.map(k => {
+    const l = doneOf(k), d = l.length > 1 && cardioDiff(l.at(-1), l[0]);
+    return `<button class="split" data-act="card" data-id="${esc(k.id)}"><span class="row"><span class="grow"><h2>${esc(k.name)}</h2><span class="soft num">${l.length ? `${day(l[0].at)}: ${cardioShort(l[0])}` : 'Ainda sem registro'}</span></span>${d ? `<span class="diff num" data-dir="${d.dir}">${d.short}</span>` : ''}${svg('next')}</span></button>`;
+  }).join('') + add('out');
 }
 
 /* ---------- corpo ---------- */
@@ -1082,14 +1089,31 @@ const acts = {
   open:d => go('/sessao/' + d.id), edit:d => go('/editar/' + d.id), exhist:d => go('/exercicio/' + encodeURIComponent(d.n)),
   histsplit:d => go('/historico/' + encodeURIComponent(d.id)), histwk:d => go('/feitos/' + encodeURIComponent(d.g + '|' + d.w)),
   split:d => go('/divisao/' + d.id), splits:() => go('/divisoes'), backup:() => go('/backup'),
-  cardiotype:d => go('/cardio/' + encodeURIComponent(d.n)),
-  async newcardio() { const r = await askCardio(); if (r) { db.cardios.push({id:uid(), at:Date.now(), ...r}); commit(); } },
+  cards:() => go('/cardio'), card:d => go('/cardio/' + d.id),
+  async newcard() { const r = await askCard(); if (r) { const k = {id:uid(), ...r}; db.cards.push(k); save(); go('/cardio/' + k.id); } },
+  async editcard(d) {
+    const k = db.cards.find(x => x.id === d.id), n = doneOf(k).length;
+    const r = await ask(`<h2>Editar cardio</h2><div class="f"><label>Nome<input name="n" autocomplete="off" maxlength="40" value="${esc(k.name)}"></label><label>Contar por<select name="by">${Object.entries(BY).map(([v, t]) => `<option value="${v}" ${v === k.by ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
+      <p class="err" role="alert"></p><div class="row"><button class="btn" value="cancel">Cancelar</button><button class="btn main" value="ok">Salvar</button></div><button class="btn bad" style="margin-top:8px" value="del">Excluir cardio</button>`, (f, v) => {
+      if (v === 'del') return {del:true};
+      const name = f.n.value.trim(), other = cardOf(name);
+      return !name ? 'Escreva o nome.' : other && other !== k ? `Você já tem um card de ${other.name}.` : {name, by:f.by.value};
+    });
+    if (!r) return;
+    if (r.del) {
+      if (!await confirmar('Excluir cardio?', `"${k.name}" será excluído${n ? `, junto com ${plural(n, 'dia anotado', 'dias anotados')} nele` : ''}. Não dá para desfazer.`, 'Excluir', true)) return;
+      db.cardios = db.cardios.filter(c => norm(c.name) !== norm(k.name)); db.cards = db.cards.filter(x => x !== k); save(); go('/cardio'); return;
+    }
+    for (const c of doneOf(k)) c.name = r.name;
+    Object.assign(k, r); commit();
+  },
+  async newcardio(d) { const r = await askCardio(db.cards.find(x => x.id === d.id)); if (r) { db.cardios.push({id:uid(), at:Date.now(), ...r}); commit(); } },
   async cardio(d) { // só o de hoje dá para mudar; os antigos, só excluir
     const c = db.cardios.find(x => x.id === d.id); if (!c) return;
     const today = sameDay(c.at, Date.now());
-    const r = today ? await askCardio(c) : await ask(`<h2>${esc(c.name)}</h2><p class="soft">${cap(WEEK[new Date(c.at).getDay()])}, ${dayY(c.at)}</p><p class="num" style="margin:4px 0 16px;overflow-wrap:anywhere">${cardioTxt(c)}${c.note ? `<br>${esc(c.note)}` : ''}</p><button class="btn main" value="ok">Fechar</button><button class="btn bad" style="margin-top:8px" value="del">Excluir cardio</button>`, (f, v) => v === 'del' ? {del:true} : {});
+    const r = today ? await askCardio(cardOf(c.name), c) : await ask(`<h2>${esc(c.name)}</h2><p class="soft">${cap(WEEK[new Date(c.at).getDay()])}, ${dayY(c.at)}</p><p class="num" style="margin:4px 0 16px;overflow-wrap:anywhere">${cardioTxt(c)}${c.note ? `<br>${esc(c.note)}` : ''}</p><button class="btn main" value="ok">Fechar</button><button class="btn bad" style="margin-top:8px" value="del">Excluir este registro</button>`, (f, v) => v === 'del' ? {del:true} : {});
     if (!r) return;
-    if (r.del) { if (!await confirmar('Excluir cardio?', `${c.name}, ${cardioTxt(c)}. Não dá para desfazer.`, 'Excluir', true)) return; db.cardios = db.cardios.filter(x => x !== c); if (route().id && !db.cardios.some(x => norm(x.name) === norm(route().id))) { save(); go('/cardio'); return; } }
+    if (r.del) { if (!await confirmar('Excluir registro?', `${c.name}, ${cardioTxt(c)}. Não dá para desfazer.`, 'Excluir', true)) return; db.cardios = db.cardios.filter(x => x !== c); }
     else if (today) Object.assign(c, r);
     commit();
   },
