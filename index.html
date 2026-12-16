@@ -153,6 +153,10 @@ dialog h2{margin-bottom:16px;font-size:22px;letter-spacing:-.02em}
 .f [hidden]{display:none}
 .clock{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:-8px 0 16px;font-size:14px;color:var(--soft)}
 .clock input{border:0;border-radius:12px;background:var(--field);min-height:44px;padding:0 12px;font-weight:700;font-size:16px;font-variant-numeric:tabular-nums}
+.vol h2{margin-bottom:8px}
+.vol .tot{border-top:2px solid var(--accent)}
+.vol .tot span{color:var(--ink);font-weight:700}
+.vol .tot b{color:var(--lilac);font-size:18px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end}
 
 .f fieldset{border:0;margin:0;padding:0;min-width:0}
@@ -403,7 +407,24 @@ function typePct(el, ev) {
 const pctStr = p => p ? p + '%' : '';
 const rangeStr = (min, max) => !min ? '' : min === max ? `${min}` : `${min}/${max}`;
 const readRange = s => { const [a, b] = s.split('/').map(int); return [a || null, (b === undefined ? a : b) || null]; };
-const askExercise = (titulo, e = {name:'', sets:'', min:'', max:''}, tirar = false) => {
+// músculo do exercício: opcional, só serve para somar o volume da semana
+const MUSCLES = ['Peito', 'Costas', 'Ombro', 'Trapézio', 'Bíceps', 'Tríceps', 'Antebraço', 'Quadríceps', 'Posterior', 'Glúteo', 'Adutor', 'Panturrilha', 'Abdômen', 'Lombar', 'Outro'];
+const muscleOf = name => db.workouts.flatMap(w => w.exercises).find(e => e.muscle && norm(e.name) === norm(name))?.muscle || '';
+// escolheu o músculo uma vez: vale para o mesmo exercício em outros treinos que ainda não têm
+const spreadMuscle = e => { if (e.muscle) for (const x of db.workouts.flatMap(w => w.exercises)) if (!x.muscle && norm(x.name) === norm(e.name)) x.muscle = e.muscle; };
+// séries de trabalho por músculo. times: quantas vezes cada treino entra na conta
+function volume(days, times) {
+  const m = new Map(); let total = 0, none = 0;
+  for (const w of days) for (const e of w.exercises) { const n = e.sets * times(w); total += n; if (e.muscle) m.set(e.muscle, (m.get(e.muscle) || 0) + n); else none += n; }
+  return {total, none, list:[...m].sort((a, b) => b[1] - a[1])};
+}
+function volumeHtml(title, v, foot) {
+  if (!v.total) return '';
+  const row = (l, n) => `<p class="line num"><span>${esc(l)}</span><b>${plural(n, 'série', 'séries')}</b></p>`;
+  return `<section class="card vol"><h2>${title}</h2>${v.list.map(x => row(...x)).join('')}${v.list.length && v.none ? row('Sem músculo escolhido', v.none) : ''}<p class="line num tot"><span>Total</span><b>${plural(v.total, 'série', 'séries')}</b></p>
+    <p class="soft" style="margin-top:8px">${v.list.length ? '' : 'Para ver separado, toque em um exercício e escolha o músculo. '}${foot}</p></section>`;
+}
+const askExercise = (titulo, e = {name:'', sets:'', min:'', max:''}, tirar = false, soHoje = false) => {
   // caixinha vazia repete a anterior, então só mostra preenchida a que muda
   const boxes = rs => rs.map((x, i) => i && x.min === rs[i - 1].min && x.max === rs[i - 1].max ? '' : rangeStr(x.min, x.max));
   const pctBoxes = rs => rs.map((x, i) => i && x.pct === rs[i - 1].pct ? '' : pctStr(x.pct));
@@ -425,6 +446,7 @@ const askExercise = (titulo, e = {name:'', sets:'', min:'', max:''}, tirar = fal
   const res = ask(`<h2>${titulo}</h2>
   <div class="f"><label>Exercício<input name="n" list="names" autocomplete="off" maxlength="60" value="${esc(e.name)}" placeholder="Ex.: Supino reto"></label>
   <datalist id="names">${knownNames().map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+  ${soHoje ? '' : `<label>Músculo (opcional)<select name="m"><option value=""></option>${MUSCLES.map(x => `<option ${x === e.muscle ? 'selected' : ''}>${x}</option>`).join('')}</select></label>`}
   <div class="plan-grid"><span></span><span class="col">Séries</span><div class="boxes col"><span>Reps</span><span>% carga<br>trabalho</span></div>
   ${[['Aquecimento', 'wa', e.warm, `<div class="boxes">${rangeInput('waR', 'Aquecimento', rangeStr(e.warmMin, e.warmMax))}${pctInput('waP', 'Aquecimento', pctStr(e.warmPct))}</div>`], ['Feeder', 'fe', groups.fe.vals.length, '<div class="boxes" data-g="fe"></div>'], ['Trabalho', 'wk', e.sets, '<div class="boxes" data-g="wk"></div>']].map(([label, k, n, reps]) =>
     `<span class="kind">${label}</span><input name="${k}" inputmode="numeric" autocomplete="off" maxlength="2" aria-label="${label}, séries" value="${n || ''}">${reps}`).join('')}</div>
@@ -448,7 +470,7 @@ const askExercise = (titulo, e = {name:'', sets:'', min:'', max:''}, tirar = fal
       if (a > b) return `As repetições ${de} estão invertidas: o menor número vem primeiro.`;
     }
     if (!f.rir.value) return 'Escolha as repetições na reserva.';
-    return {name, warm:warm || 0, warmMin, warmMax, warmPct, feed, feeds:feed ? fs : [], sets, ranges:ws, min:Math.min(...ws.map(x => x.min)), max:Math.max(...ws.map(x => x.max)), rir:f.rir.value};
+    return {name, muscle:f.m?.value || '', warm:warm || 0, warmMin, warmMax, warmPct, feed, feeds:feed ? fs : [], sets, ranges:ws, min:Math.min(...ws.map(x => x.min)), max:Math.max(...ws.map(x => x.max)), rir:f.rir.value};
   });
   // uma linha para cada feeder e cada série de trabalho, com reps e % da carga
   const form = dlg.firstChild;
@@ -470,6 +492,8 @@ const askExercise = (titulo, e = {name:'', sets:'', min:'', max:''}, tirar = fal
     if (k) { groups[k]['pct' in ev.target.dataset ? 'pcts' : 'vals'][/\d+$/.exec(ev.target.name)[0]] = ev.target.value; hints(k); }
     if (groups[ev.target.name]) draw(ev.target.name);
   });
+  // exercício que já tem músculo em outro treino vem com ele
+  if (form.m) form.n.addEventListener('change', () => { if (!form.m.value) form.m.value = muscleOf(form.n.value); });
   draw('fe'); draw('wk');
   return res;
 };
@@ -484,7 +508,7 @@ const packSets = rs => { // séries iguais seguidas viram uma só: 3x6-8@80
   return g.map(x => x.join('')).join();
 };
 const times = (n, x) => Array.from({length:n || 0}, () => x);
-const packEx = e => [e.name, e.rir ?? '', packSets(Array.from({length:e.sets}, (_, i) => rangeAt(e, i))), packSets(feedsOf(e)), packSets(times(e.warm, {min:e.warmMin, max:e.warmMax, pct:e.warmPct}))];
+const packEx = e => [e.name, e.rir ?? '', packSets(Array.from({length:e.sets}, (_, i) => rangeAt(e, i))), packSets(feedsOf(e)), packSets(times(e.warm, {min:e.warmMin, max:e.warmMax, pct:e.warmPct})), ...(e.muscle ? [e.muscle] : [])];
 const checksum = s => { let h = 5381; for (const c of s) h = (h * 33 ^ c.charCodeAt(0)) >>> 0; return h.toString(36).padStart(7, '0'); };
 function makeCode(splitName, days) { // splitName vazio: é um treino só
   const bytes = new TextEncoder().encode(JSON.stringify([splitName, days.map(w => [w.name, w.exercises.map(packEx), wdays(w)])]));
@@ -513,9 +537,9 @@ function readCode(text) {
   const list = (v, top) => { if (!Array.isArray(v) || !v.length || v.length > top) throw 0; return v; };
   try {
     const [split, days] = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(body), c => c.charCodeAt(0))));
-    return {split:split ? txt(split, 40) : '', days:list(days, 30).map(([name, exs, wd]) => ({name:txt(name, 40), days:WEEK_ORDER.filter(d => Array.isArray(wd) && wd.includes(d)), exercises:list(exs, 60).map(([n, rir, w, f, a]) => {
+    return {split:split ? txt(split, 40) : '', days:list(days, 30).map(([name, exs, wd]) => ({name:txt(name, 40), days:WEEK_ORDER.filter(d => Array.isArray(wd) && wd.includes(d)), exercises:list(exs, 60).map(([n, rir, w, f, a, mus]) => {
       const ranges = sets(w, 20, true), feeds = sets(f, 10), warm = sets(a, 20);
-      return {name:txt(n, 60), warm:warm.length, warmMin:warm[0]?.min ?? null, warmMax:warm[0]?.max ?? null, warmPct:warm[0]?.pct ?? null, feed:feeds.length, feeds, sets:ranges.length, ranges,
+      return {name:txt(n, 60), muscle:MUSCLES.includes(mus) ? mus : '', warm:warm.length, warmMin:warm[0]?.min ?? null, warmMax:warm[0]?.max ?? null, warmPct:warm[0]?.pct ?? null, feed:feeds.length, feeds, sets:ranges.length, ranges,
         min:Math.min(...ranges.map(x => x.min)), max:Math.max(...ranges.map(x => x.max)), rir:RIRS.some(x => x[0] === rir) ? rir : ''};
     })}))};
   } catch (e) { return 'Não consegui ler este código. Peça para a pessoa gerar outro.'; }
@@ -792,7 +816,8 @@ function vDivisao(id) {
   if (!days.length) h += `<div class="empty"><b>Agora crie os treinos</b>Um para cada dia, como Treino A, Treino B e Treino C.</div>`;
   else h += `<div class="list">${days.map(w => `<button class="item" data-act="edit" data-id="${w.id}">${badge(w)}<span class="grow"><b>${esc(w.name)}</b><span class="soft">${wdays(w).length ? wdaysTxt(w) + ' · ' : ''}${w.exercises.length ? plural(w.exercises.length, 'exercício', 'exercícios') : 'Toque para colocar exercícios'}</span></span>${svg('next')}</button>`).join('')}</div>`;
   h += `<div class="stack"><button class="btn ${days.length ? 'out' : 'main'}" data-act="new">${svg('plus')}${days.length ? 'Adicionar treino' : 'Criar primeiro treino'}</button>`;
-  return h + (cur ? '' : `<button class="btn ${days.length ? 'main' : ''}" data-act="usesplit">Usar esta divisão</button>`) + `</div>`;
+  const vol = volumeHtml('Volume da semana', volume(days, w => wdays(w).length || 1), 'Conta só as séries de trabalho. Treino em 2 dias da semana conta 2 vezes.');
+  return h + (cur ? '' : `<button class="btn ${days.length ? 'main' : ''}" data-act="usesplit">Usar esta divisão</button>`) + `</div>` + (vol ? `<div style="height:20px"></div>${vol}` : '');
 }
 
 function vEditar(id) {
@@ -801,8 +826,8 @@ function vEditar(id) {
   let h = `<div class="top">${ib('back2split', 'back', 'Voltar')}<h1>${esc(w.name)}</h1>${w.exercises.length ? ib('sharewk', 'share', 'Compartilhar treino') : ''}${ib('rename', 'edit', 'Mudar nome do treino')}</div>`;
   h += `<div class="wdays" role="group" aria-label="Dia da semana deste treino"><p>Dia da semana${wdays(w).length ? `: <b>${wdaysTxt(w)}</b>` : ''}</p>${WEEK_ORDER.map(d => `<button data-act="wday" data-d="${d}" aria-pressed="${wdays(w).includes(d)}" aria-label="${WEEK[d]}">${cap(WEEK[d]).slice(0, 3)}</button>`).join('')}</div>`;
   if (!w.exercises.length) h += `<div class="empty"><b>Treino vazio</b>Adicione o primeiro exercício.</div>`;
-  else h += `<div class="list">` + w.exercises.map((e, i) => `<div class="item" style="padding:6px 4px 6px 16px;gap:0"><button data-act="ex" data-i="${i}" style="flex:1;min-width:0;background:none;border:0;padding:10px 0;text-align:left;overflow-wrap:anywhere"><b>${esc(e.name)}</b><span class="plan">${plural(e.sets, 'série', 'séries')}${allSame(workRanges(e)) ? ` de ${rng(rangeAt(e, 0))} reps` : `: ${workRanges(e).map(x => rangeStr(x.min, x.max) + (x.pct ? ` (${x.pct}%)` : '')).join(', ')}`}</span>${rirTxt(e) ? `<span class="soft" style="display:block">${rirTxt(e)[0].toUpperCase() + rirTxt(e).slice(1)}</span>` : ''}${prepLines(e).map(([l, t]) => `<span class="soft" style="display:block">${l}: ${t}</span>`).join('')}</button>
-    ${ib('mv', 'up', 'Subir ' + e.name, `data-i="${i}" data-d="-1" ${i ? '' : 'disabled'}`)}${ib('mv', 'down', 'Descer ' + e.name, `data-i="${i}" data-d="1" ${i < w.exercises.length - 1 ? '' : 'disabled'}`)}</div>`).join('') + `</div>`;
+  else h += `<div class="list">` + w.exercises.map((e, i) => `<div class="item" style="padding:6px 4px 6px 16px;gap:0"><button data-act="ex" data-i="${i}" style="flex:1;min-width:0;background:none;border:0;padding:10px 0;text-align:left;overflow-wrap:anywhere"><b>${esc(e.name)}</b>${e.muscle ? `<span class="soft" style="display:block">${esc(e.muscle)}</span>` : ''}<span class="plan">${plural(e.sets, 'série', 'séries')}${allSame(workRanges(e)) ? ` de ${rng(rangeAt(e, 0))} reps` : `: ${workRanges(e).map(x => rangeStr(x.min, x.max) + (x.pct ? ` (${x.pct}%)` : '')).join(', ')}`}</span>${rirTxt(e) ? `<span class="soft" style="display:block">${rirTxt(e)[0].toUpperCase() + rirTxt(e).slice(1)}</span>` : ''}${prepLines(e).map(([l, t]) => `<span class="soft" style="display:block">${l}: ${t}</span>`).join('')}</button>
+    ${ib('mv', 'up', 'Subir ' + e.name, `data-i="${i}" data-d="-1" ${i ? '' : 'disabled'}`)}${ib('mv', 'down', 'Descer ' + e.name, `data-i="${i}" data-d="1" ${i < w.exercises.length - 1 ? '' : 'disabled'}`)}</div>`).join('') + `</div>` + volumeHtml('Volume deste treino', volume([w], () => 1), 'Conta só as séries de trabalho.');
   return h + `<div class="stack"><button class="btn ${w.exercises.length ? 'out' : 'main'}" data-act="addex">Adicionar exercício</button>
     ${w.exercises.length ? `<button class="btn main" data-act="back2split">Pronto</button>` : ''}<button class="btn bad" data-act="delwk">Excluir treino</button></div>`;
 }
@@ -1181,7 +1206,7 @@ const acts = {
     db.sessions.push(s); save(); go('/sessao/' + s.id);
   },
   async rename(d, w) { const r = await askName('Nome do treino', w.name); if (r) { w.name = r.name; commit(); } },
-  async addex(d, w) { const r = await askExercise('Novo exercício'); if (r) { w.exercises.push(r); commit(); } },
+  async addex(d, w) { const r = await askExercise('Novo exercício'); if (r) { w.exercises.push(r); spreadMuscle(r); commit(); } },
   async ex(d, w) {
     const old = w.exercises[d.i], r = await askExercise('Editar exercício', old, true); if (!r) return;
     if (r.del) return acts.rmex(d, w);
@@ -1195,7 +1220,7 @@ const acts = {
         for (const s of db.sessions) for (const e of s.entries) if (norm(e.name) === k) e.name = r.name;
       }
     }
-    w.exercises[d.i] = r; commit();
+    w.exercises[d.i] = r; spreadMuscle(r); commit();
   },
   wday(d, w) { const n = +d.d, has = wdays(w); w.days = has.includes(n) ? has.filter(x => x !== n) : [...has, n]; commit(); app.querySelector(`[data-act=wday][data-d="${n}"]`).focus(); },
   mv(d, w) { const i = +d.i, j = i + +d.d; [w.exercises[i], w.exercises[j]] = [w.exercises[j], w.exercises[i]]; commit(); },
@@ -1226,7 +1251,7 @@ const acts = {
     const e = s.entries[i];
     if (await confirmar('Tirar exercício?', `"${e.name}" sai só do treino deste dia.`, 'Tirar', true)) { s.entries.splice(i, 1); commit(); }
   },
-  async addentry(d, s) { const r = await askExercise('Adicionar exercício'); if (r) { s.entries.push(makeEntry(r)); commit(); } },
+  async addentry(d, s) { const r = await askExercise('Adicionar exercício', undefined, false, true); if (r) { s.entries.push(makeEntry(r)); commit(); } },
   async finish(d, s) {
     const n = countSets(s.entries), total = plannedSets(s.entries);
     if (!n) { await ask(`<h2>Nenhuma série marcada</h2><p style="margin-bottom:16px">Anote pelo menos uma série, ou use "Descartar treino".</p><button class="btn main" value="ok">Entendi</button>`); return; }
