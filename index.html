@@ -150,6 +150,8 @@ dialog h2{margin-bottom:16px;font-size:22px;letter-spacing:-.02em}
 .got{max-height:34dvh;overflow:auto;margin-bottom:16px;font-size:15px;color:var(--soft);overflow-wrap:anywhere}
 .got p+p{margin-top:12px}
 .got b{display:block;color:var(--ink)}
+.remind{background:var(--tint);border-radius:16px;padding:14px 16px;margin-bottom:16px;font-size:15px}
+.remind b{display:block;color:var(--lilac);margin-bottom:2px}
 .err{color:var(--bad);font-size:14px;font-weight:600;margin-bottom:12px}
 .err:empty{display:none}
 @media (max-width:600px){dialog{margin-bottom:calc(12px + env(safe-area-inset-bottom))}}
@@ -698,6 +700,11 @@ function render() {
 
 /* ---------- ações ---------- */
 const commit = () => { save(); render(); };
+// passou de 14 dias sem cópia (ou desde o primeiro treino, se nunca fez): o texto do lembrete
+function backupLate() {
+  const from = db.lastBackup || finished().at(-1)?.start, days = Math.floor((Date.now() - from) / 864e5);
+  return days >= 14 ? db.lastBackup ? `Sua última cópia foi há ${days} dias.` : 'Você ainda não fez nenhuma cópia.' : '';
+}
 const newSet = () => ({w:null, r:null, done:false});
 const makeEntry = e => ({name:e.name, min:e.min, max:e.max, ranges:workRanges(e), rir:e.rir, warm:e.warm || 0, warmMin:e.warmMin, warmMax:e.warmMax, warmPct:e.warmPct, feed:e.feed || 0, feeds:feedsOf(e), note:'', sets:Array.from({length:e.sets}, newSet)});
 let tickBefore = null; // estado da série no instante do toque (digitar já marca como feita)
@@ -822,8 +829,11 @@ const acts = {
     s.entries = s.entries.filter(e => e.sets.length);
     s.end = Date.now(); save();
     const prev = finished().find(x => x.workoutId === s.workoutId && x.start < s.start);
-    await ask(`<h2>Treino salvo</h2><div class="stats">${statsHtml(s)}</div>${prev ? `<p class="soft" style="margin-bottom:16px">Na última vez: ${plural(countSets(prev.entries), 'série', 'séries')} de trabalho e ${fmt(volume(prev.entries))} kg.</p>` : ''}<button class="btn main" value="ok">Fechar</button>`);
+    const late = backupLate();
+    const c = await ask(`<h2>Treino salvo</h2><div class="stats">${statsHtml(s)}</div>${prev ? `<p class="soft" style="margin-bottom:16px">Na última vez: ${plural(countSets(prev.entries), 'série', 'séries')} de trabalho e ${fmt(volume(prev.entries))} kg.</p>` : ''}${late ? `<div class="remind"><b>Hora de fazer backup</b>${late} Guarde uma cópia no WhatsApp ou no Drive para não perder suas cargas.</div>
+      <div class="stack"><button class="btn main" value="backup">Salvar cópia</button><button class="btn" value="ok">Agora não</button></div>` : '<button class="btn main" value="ok">Fechar</button>'}`);
     location.replace('#/treinos');
+    if (c === 'backup') acts.export();
   },
   async delsess(d, s) {
     if (await confirmar(s.end ? 'Excluir registro?' : 'Descartar treino?', 'As cargas anotadas neste dia serão apagadas. Não dá para desfazer.', s.end ? 'Excluir' : 'Descartar', true)) {
@@ -832,7 +842,7 @@ const acts = {
   },
   async export() {
     const name = `lowlog-${new Date().toLocaleDateString('sv')}.txt`;
-    const file = new File([JSON.stringify(db)], name, {type:'text/plain'});
+    const file = new File([JSON.stringify({...db, lastBackup:Date.now()})], name, {type:'text/plain'});
     if (navigator.canShare && navigator.canShare({files:[file]}) && matchMedia('(pointer:coarse)').matches) {
       try { await navigator.share({files:[file]}); } catch (e) { if (e.name === 'AbortError') return; download(file); }
     } else download(file);
