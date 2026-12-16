@@ -100,6 +100,19 @@ svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-lin
 .prep .load{margin-left:auto;white-space:nowrap}
 .prep .load b{color:var(--lilac);font-size:16px;margin-right:4px}
 .up{font-size:14px;font-weight:700;color:var(--ok);background:var(--ok-bg);padding:10px 12px;border-radius:12px;margin:8px 0}
+.rec:empty{display:none}
+.rec{margin:10px 0}
+i.tag{font-style:normal}
+.did .tag,.item .tag{display:inline-block;margin-left:6px;font-size:13px;vertical-align:1px}
+.chart svg{display:block;width:100%;height:auto;margin-top:8px;stroke:none;touch-action:pan-y;cursor:crosshair}
+.chart text{fill:var(--soft);font-size:12px;font-variant-numeric:tabular-nums}
+.chart .grid{stroke:var(--line);stroke-width:1}
+.chart .path{fill:none;stroke:var(--lilac);stroke-width:2}
+.chart circle{fill:var(--lilac);stroke:var(--card);stroke-width:2}
+.chart circle.low{fill:var(--bad)}
+.chart .cur{stroke:var(--soft);stroke-width:1}
+.chart .read{font-size:14px;color:var(--soft);min-height:42px}
+.chart .read b{display:block;color:var(--ink);font-size:17px}
 .sets{display:grid;gap:6px;margin-top:12px}
 .set,.sethead{display:grid;grid-template-columns:24px 1fr 1fr 54px;gap:8px;align-items:center}
 .goals .set,.goals .sethead{grid-template-columns:20px 46px 1fr 1fr 54px;gap:7px}
@@ -125,7 +138,7 @@ textarea,.f input,.f select{width:100%;border:0;border-radius:14px;background:va
 .stats .bar{grid-column:1/-1}
 dialog .stats>div:not(.bar){background:var(--field)}
 .tabs{position:fixed;inset:auto 0 0;background:#100c17;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
-.tabs nav{max-width:560px;margin:auto;display:grid;grid-template-columns:repeat(4,1fr)}
+.tabs nav{max-width:560px;margin:auto;display:grid;grid-template-columns:repeat(5,1fr)}
 .tabs a{display:grid;justify-items:center;gap:3px;padding:8px 0 9px;color:var(--soft);text-decoration:none;font-size:12px;font-weight:600}
 .tabs svg{width:56px;height:30px;padding:4px 0;border-radius:15px}
 .tabs a[aria-current]{color:var(--ink)}
@@ -136,6 +149,9 @@ dialog h2{margin-bottom:16px;font-size:22px;letter-spacing:-.02em}
 .f{display:grid;gap:16px;margin-bottom:20px}
 .f label{display:grid;gap:6px;font-size:14px;font-weight:600;color:var(--soft);min-width:0}
 .f input,.f select{color:var(--ink);font-size:17px;font-weight:600}
+.f [hidden]{display:none}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end}
+
 .f fieldset{border:0;margin:0;padding:0;min-width:0}
 .f legend{padding:0;margin-bottom:8px;font-weight:700}
 /* tabela do exercício: uma linha por tipo de série */
@@ -195,7 +211,7 @@ dialog h2{margin-bottom:16px;font-size:22px;letter-spacing:-.02em}
 /* ---------- dados ---------- */
 // não trocar: é onde os treinos já estão salvos (o app se chamava Meu Treino)
 const KEY = 'meu-treino-v1';
-const blank = () => ({version:2, splits:[], currentSplit:null, workouts:[], sessions:[]});
+const blank = () => ({version:2, splits:[], currentSplit:null, workouts:[], sessions:[], cardios:[]});
 const validDb = d => d && Array.isArray(d.workouts) && Array.isArray(d.sessions) &&
   d.workouts.every(w => w && w.id && typeof w.name === 'string' && Array.isArray(w.exercises)) &&
   d.sessions.every(s => s && s.id && Array.isArray(s.entries) && s.entries.every(e => e && typeof e.name === 'string' && Array.isArray(e.sets)));
@@ -208,6 +224,10 @@ function migrate(d) {
   // a divisão criada sozinha pelo app some quando fica vazia (se a pessoa deu um nome, fica)
   d.splits = d.splits.filter(x => x.id !== 'div-inicial' || x.name !== 'Minha divisão' || d.workouts.some(w => w.splitId === x.id));
   if (!d.splits.some(x => x.id === d.currentSplit)) d.currentSplit = d.splits[0]?.id ?? null;
+  // cardio: {id, at, name, by:'t' tempo ou 'r' rounds, min, km, rounds, round e rest em segundos, pace, note}
+  const n = v => Number.isFinite(v) && v > 0 ? v : null, str = v => typeof v === 'string' ? v : '';
+  d.cardios = (Array.isArray(d.cardios) ? d.cardios : []).filter(c => c && c.id && Number.isFinite(c.at) && str(c.name).trim()).map(c =>
+    ({id:String(c.id), at:c.at, name:c.name, by:c.by === 'r' ? 'r' : 't', min:n(c.min), km:n(c.km), rounds:n(c.rounds), round:n(c.round), rest:c.rest === 0 ? 0 : n(c.rest), pace:str(c.pace).replace(/[^\p{L} ]/gu, ''), note:str(c.note)}));
   d.version = 2;
   return d;
 }
@@ -308,7 +328,7 @@ const I = {
   bar:'<path d="M2 12h20M6 6v12M18 6v12M9 8v8M15 8v8"/>', cal:'<path d="M4 6h16v14H4zM4 11h16M8 3v4M16 3v4"/>',
   next:'<path d="M9 5l7 7-7 7"/>', plus:'<path d="M12 5v14M5 12h14"/>', play:'<path d="M8 5l11 7-11 7z"/>', split:'<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',
   share:'<path d="M12 15V4M8 8l4-4 4 4M5 13v7h14v-7"/>', paste:'<path d="M8 5H5v16h14V5h-3M8 3h8v4H8zM9 13h6M9 17h4"/>',
-  chart:'<path d="M4 19l5-7 4 3 7-10"/>', disk:'<path d="M12 4v11M7 10l5 5 5-5M4 20h16"/>'
+  pulse:'<path d="M3 12h4l3-7 4 14 3-7h4"/>', chart:'<path d="M4 19l5-7 4 3 7-10"/>', disk:'<path d="M12 4v11M7 10l5 5 5-5M4 20h16"/>'
 };
 const svg = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
 const ib = (act, icon, label, extra = '') => `<button class="icon" data-act="${act}" aria-label="${esc(label)}" ${extra}>${svg(icon)}</button>`;
@@ -523,6 +543,108 @@ const LOGO = `<svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 7 
 // anilha vista de frente, usada nos cartões
 const RINGS = `<svg class="rings" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="50" fill="currentColor"/><g fill="none" stroke="var(--cut)"><circle cx="50" cy="50" r="43" stroke-width="2.5"/><path stroke-width="11" stroke-linecap="round" d="M74.7 36.900A28 28 0 0 1 74.7 63.100M25.3 63.100A28 28 0 0 1 25.3 36.900"/><circle cx="50" cy="50" r="10" stroke-width="5"/></g></svg>`;
 
+/* ---------- cardio ---------- */
+// [nome, conta por tempo (t) ou rounds (r), tem distância]
+const CARDIOS = [['Esteira', 't', 1], ['Corrida', 't', 1], ['Caminhada', 't', 1], ['Bicicleta', 't', 1], ['Box', 'r'], ['Muay thai', 'r'], ['Elíptico', 't', 1], ['Escada', 't'], ['Remo', 't', 1], ['Corda', 'r'], ['Natação', 't', 1], ['HIIT', 'r']];
+const PACES = ['Leve', 'Moderado', 'Forte', 'Intervalado'];
+const ROUND = [30, 60, 90, 120, 150, 180, 240, 300, 600], REST = [0, 30, 45, 60, 90, 120, 180];
+const secTxt = s => s < 60 ? `${s} s` : `${Math.floor(s / 60)}${s % 60 ? ':' + String(s % 60).padStart(2, '0') : ''} min`;
+const cardioTxt = c => [...(c.by === 'r' ? [`${plural(c.rounds, 'round', 'rounds')} de ${secTxt(c.round)}`, c.rest ? `descanso de ${secTxt(c.rest)}` : c.rest === 0 ? 'sem descanso' : ''] : [`${c.min} min`, c.km ? `${fmt(c.km)} km` : '']), c.pace ? `ritmo ${c.pace.toLowerCase()}` : ''].filter(Boolean).join(' · ');
+const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+const cardios = () => [...db.cardios].sort((a, b) => b.at - a.at);
+
+const cardioRows = (list, title, after = () => '') => `<div class="list">${list.map(c => `<button class="item" data-act="cardio" data-id="${esc(c.id)}"><span class="grow"><b>${esc(title(c))}${cardioRecord(c) ? ' <i class="tag">Recorde</i>' : ''}</b><span class="soft num">${cardioTxt(c)}</span>${c.note ? `<span class="soft" style="display:block">${esc(c.note)}</span>` : ''}</span>${after(c)}${svg('next')}</button>`).join('')}</div>`;
+// progresso do cardio. Com distância nos dois dias: mais distância ou, se for igual, menos tempo.
+// sem distância: mais tempo. Nos rounds, conta o tempo de round somado, sem o descanso
+const cardioMin = c => c.by === 'r' ? c.rounds * c.round / 60 : c.min;
+function cardioDiff(a, b) {
+  const sig = (n, u) => `${n > 0 ? '+' : '−'}${fmt(Math.abs(Math.round(n * 100) / 100))} ${u}`, m = cardioMin(b) - cardioMin(a), min = Math.round(m * 100) / 100;
+  if (a.km && b.km) {
+    const k = Math.round((b.km - a.km) * 100) / 100;
+    if (k) return {dir:Math.sign(k), short:sig(k, 'km'), pct:sig(Math.round(k / a.km * 1000) / 10, '%').replace(' %', '%'), extra:min ? `com ${fmt(Math.abs(min))} min a ${min > 0 ? 'mais' : 'menos'}` : 'no mesmo tempo'};
+    return {dir:-Math.sign(min), short:min ? sig(min, 'min') : 'Igual', pct:'', extra:min ? 'na mesma distância' : ''};
+  }
+  const same = a.by === 'r' && b.by === 'r' && a.round === b.round, r = b.rounds - a.rounds;
+  return {dir:Math.sign(min), short:!min ? 'Igual' : same ? sig(r, Math.abs(r) === 1 ? 'round' : 'rounds') : sig(min, 'min'), pct:min ? sig(Math.round(m / cardioMin(a) * 1000) / 10, '%').replace(' %', '%') : '', extra:''};
+}
+const cardioBefore = c => db.cardios.filter(x => x !== c && x.at < c.at && norm(x.name) === norm(c.name));
+const cardioRecord = c => { const old = cardioBefore(c); return old.length > 0 && old.every(x => cardioDiff(x, c).dir > 0); };
+const cardioBest = list => list.reduce((b, c) => cardioDiff(b, c).dir > 0 ? c : b);
+const cardioShort = c => c.by === 'r' ? `${c.rounds} × ${secTxt(c.round)}` : c.km ? `${fmt(c.km)} km em ${c.min} min` : `${c.min} min`;
+
+function askCardio(c) {
+  const names = [...CARDIOS.map(x => x[0])];
+  for (const x of cardios()) if (!names.some(n => norm(n) === norm(x.name))) names.push(x.name); // os que a pessoa criou
+  const opts = (list, v, txt) => `<option value="" ${v === null || v === undefined ? 'selected' : ''}></option>` + list.map(x => `<option value="${esc(x)}" ${x === v ? 'selected' : ''}>${esc(txt(x))}</option>`).join('');
+  const withOld = (list, v) => v === null || v === undefined || list.includes(v) ? list : [...list, v].sort((a, b) => a - b);
+  const e = c || {}, res = ask(`<h2>${c ? 'Editar cardio' : 'Anotar cardio'}</h2><div class="f">
+  <label>Qual cardio<select name="t">${opts(names, names.find(n => norm(n) === norm(e.name || '')), x => x)}<option value="+">Outro, vou escrever o nome</option></select></label>
+  <label data-f="n">Nome<input name="n" autocomplete="off" maxlength="40" placeholder="Ex.: Futebol"></label>
+  <p class="soft num" data-f="last"></p>
+  <label data-f="by">Contar por<select name="by"><option value="t">Tempo</option><option value="r">Rounds</option></select></label>
+  <div class="two" data-f="t"><label>Tempo (minutos)<input name="min" inputmode="numeric" autocomplete="off" maxlength="3" value="${inp(e.min)}"></label><label data-f="km">Distância (km)<input name="km" inputmode="decimal" autocomplete="off" maxlength="6" value="${inp(e.km)}" placeholder="opcional"></label></div>
+  <div class="two" data-f="r"><label>Rounds<input name="rounds" inputmode="numeric" autocomplete="off" maxlength="2" value="${inp(e.rounds)}"></label><label>Tempo do round<select name="round">${opts(withOld(ROUND, e.round), e.round, secTxt)}</select></label></div>
+  <label data-f="r">Descanso entre os rounds<select name="rest">${opts(withOld(REST, e.rest), e.rest, x => x ? secTxt(x) : 'Sem descanso')}</select></label>
+  <label data-f="p">Ritmo<select name="pace">${opts(PACES, e.pace || null, x => x === 'Intervalado' ? 'Intervalado (forte e leve)' : x)}</select></label>
+  <label data-f="p">Anotação<input name="note" autocomplete="off" maxlength="300" value="${esc(e.note)}" placeholder="opcional"></label></div>
+  <p class="err" role="alert"></p><div class="row"><button class="btn" value="cancel">Cancelar</button><button class="btn main" value="ok">Salvar</button></div>${c ? '<button class="btn bad" style="margin-top:8px" value="del">Excluir cardio</button>' : ''}`,
+  (f, v) => {
+    if (v === 'del') return {del:true};
+    const name = f.t.value === '+' ? f.n.value.trim() : f.t.value, by = f.by.value, min = int(f.min.value), rounds = int(f.rounds.value);
+    if (!name) return f.t.value ? 'Escreva o nome do cardio.' : 'Escolha qual cardio foi.';
+    if (by === 't' && !min) return 'Coloque o tempo em minutos.';
+    if (by === 'r' && !rounds) return 'Coloque quantos rounds.';
+    if (by === 'r' && !f.round.value) return 'Escolha o tempo do round.';
+    if (!f.pace.value) return 'Escolha o ritmo.';
+    return {name, by, min:by === 't' ? min : null, km:by === 't' && !f.km.closest('[data-f]').hidden ? num(f.km.value) || null : null,
+      rounds:by === 'r' ? rounds : null, round:by === 'r' ? +f.round.value : null, rest:by === 'r' && f.rest.value !== '' ? +f.rest.value : null, pace:f.pace.value, note:f.note.value.trim()};
+  });
+  const form = dlg.firstChild, show = (k, on) => form.querySelectorAll(`[data-f=${k}]`).forEach(el => { el.hidden = !on; });
+  // só aparece o que serve para o cardio escolhido
+  const draw = pick => {
+    const t = form.t.value, kind = CARDIOS.find(x => x[0] === t), last = t && t !== '+' && cardios().find(x => x !== c && norm(x.name) === norm(t));
+    if (pick) form.by.value = last ? last.by : kind ? kind[1] : 't';
+    const by = form.by.value;
+    show('n', t === '+'); show('by', t); show('t', t && by === 't'); show('r', t && by === 'r'); show('km', !kind || kind[2]); show('p', t); show('last', last);
+    if (last) form.querySelector('[data-f=last]').textContent = `Última vez, ${day(last.at)}: ${cardioTxt(last)}`;
+  };
+  form.t.onchange = () => { draw(true); if (form.t.value === '+') form.n.focus(); };
+  form.by.onchange = () => draw();
+  if (c) form.by.value = c.by;
+  draw();
+  return res;
+}
+const cardioTypes = () => cardios().filter((c, i, all) => all.findIndex(x => norm(x.name) === norm(c.name)) === i);
+// aba do cardio: o de hoje, a lista dos tipos e, dentro de cada um, o progresso e os dias
+function vCardio(name) {
+  const all = cardios();
+  if (name) {
+    const list = all.filter(c => norm(c.name) === norm(name));
+    if (!list.length) return null;
+    const first = list.at(-1), now = list[0], d = cardioDiff(first, now), best = cardioBest([...list].reverse()), km = list.filter(c => c.km), r = list.every(c => c.by === 'r');
+    let h = `<div class="top">${ib('goback', 'back', 'Voltar')}<h1><span class="kicker">Cardio</span>${esc(now.name)}</h1></div>`;
+    const pts = (l, v) => l.map(c => ({at:c.at, v:v(c), txt:cardioTxt(c)}));
+    if (list.length > 1) {
+      h += `<section class="card prog"><p class="soft">Seu progresso</p><p class="big num" data-dir="${d.dir}">${d.short}${d.pct ? ` <small>${d.pct}</small>` : ''}</p>${d.extra ? `<p>${d.extra}</p>` : ''}
+        <p class="line num"><span>Primeiro, ${dayY(first.at)}</span><b>${cardioShort(first)}</b></p><p class="line num"><span>Último, ${dayY(now.at)}</span><b>${cardioShort(now)}</b></p></section>`;
+      if (km.length > 1) h += drawChart('Distância (km) em cada dia', pts(km, c => c.km), 1);
+      h += r && list.every(c => c.round === now.round) ? drawChart(`Rounds de ${secTxt(now.round)} em cada dia`, pts(list, c => c.rounds), 2)
+        : drawChart(r ? 'Minutos de round em cada dia' : 'Tempo (min) em cada dia', pts(list, c => Math.round(cardioMin(c) * 100) / 100), 5);
+    } else h += `<section class="card"><p class="soft">Faça este cardio mais uma vez para ver quanto você progrediu.</p></section>`;
+    h += `<div class="stats"><div><b>${cardioShort(best)}</b>melhor marca</div><div><b>${list.length}</b>${list.length === 1 ? 'vez feita' : 'vezes feitas'}</div></div>`;
+    return h + cardioRows(list, c => `${cap(WEEK[new Date(c.at).getDay()])}, ${dayY(c.at)}`, c => {
+      const old = list[list.indexOf(c) + 1]; if (!old) return '';
+      const x = cardioDiff(old, c); return `<span class="diff num" data-dir="${x.dir}">${x.short}</span>`;
+    });
+  }
+  const types = cardioTypes(), today = all.filter(c => sameDay(c.at, Date.now())).reverse(), add = `<button class="btn main" data-act="newcardio" style="margin-bottom:24px">${svg('plus')}Anotar cardio</button>`;
+  if (!all.length) return `<div class="top"><h1>Cardio</h1></div><div class="empty"><b>Nenhum cardio ainda</b>Anote esteira, bicicleta, box por round e outros.</div>${add}`;
+  return `<div class="top"><h1>Cardio</h1></div>${add}${today.length ? `<h2 class="sub">Hoje</h2>${cardioRows(today, c => c.name)}<div style="height:12px"></div>` : ''}<h2 class="sub">Histórico e progresso</h2><div class="list">${types.map(c => {
+    const same = all.filter(x => norm(x.name) === norm(c.name));
+    return `<button class="item" data-act="cardiotype" data-n="${esc(c.name)}"><span class="grow"><b>${esc(c.name)}</b><span class="soft num">Último: ${day(c.at)}</span></span><span class="val num">${cardioShort(cardioBest(same.reverse()))}</span>${svg('next')}</button>`;
+  }).join('')}</div>`;
+}
+
 // com dia da semana marcado, vem o de hoje (se ainda não fez) ou o próximo da semana.
 // sem dia marcado, segue a ordem da divisão: depois do último treino feito vem o próximo
 function nextPlanned(sp) {
@@ -540,7 +662,7 @@ function nextDay(sp) {
 }
 function weekHtml() {
   const now = new Date(), mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7);
-  const trained = new Set(finished().map(s => new Date(s.start).toDateString())), sp = currentSplit();
+  const trained = new Set([...finished().map(s => s.start), ...db.cardios.map(c => c.at)].map(t => new Date(t).toDateString())), sp = currentSplit();
   const planned = new Set(sp ? daysOf(sp).flatMap(wdays) : []);
   return `<div class="week">${['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'].map((n, i) => {
     const d = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i), k = d.toDateString(), on = trained.has(k), plan = !on && planned.has(d.getDay());
@@ -614,7 +736,7 @@ const statsHtml = s => {
 // o que foi feito no dia: exercício, carga e reps
 const doneHtml = s => s.entries.filter(e => workSets(e).length).map(e => {
   const last = exHistory(e.name, s.start)[0];
-  return `<p><span>${esc(e.name)}</span><b class="num">${setsTxt(workSets(e))}</b><span class="soft num">${last ? `Antes, ${day(last.session.start)}: ${setsTxt(last.sets)}` : 'Primeira vez'}</span></p>`;
+  return `<p><span>${esc(e.name)}</span><b class="num">${setsTxt(workSets(e))}${recordOf(s, e) ? '<i class="tag" style="font-style:normal">Recorde</i>' : ''}</b><span class="soft num">${last ? `Antes, ${day(last.session.start)}: ${setsTxt(last.sets)}` : 'Primeira vez'}</span></p>`;
 }).join('');
 
 const setsHtml = e => e.sets.map((x, j) => [x, j]).filter(([x]) => isWork(x)).map(([x, j], k) =>
@@ -623,8 +745,10 @@ const setsHtml = e => e.sets.map((x, j) => [x, j]).filter(([x]) => isWork(x)).ma
 // treino já feito: só leitura, para ninguém mudar o passado sem querer
 function vFeito(s) {
   return `<div class="top">${ib('goback', 'back', 'Voltar')}<h1>${esc(s.name)}<span class="kicker">${cap(WEEK[new Date(s.start).getDay()])}, ${dayY(s.start)}</span></h1></div>` +
-    s.entries.filter(e => workSets(e).length).map(e => `<section class="card"><button class="exname" data-act="exhist" data-n="${esc(e.name)}">${esc(e.name)}</button>
+    (s.note ? `<section class="card"><p class="soft">Anotação do treino</p><p style="overflow-wrap:anywhere;white-space:pre-line">${esc(s.note)}</p></section>` : '') +
+    s.entries.filter(e => workSets(e).length).map(e => `<section class="card"><button class="exname" data-act="exhist" data-n="${esc(e.name)}">${esc(e.name)}</button>${recordHtml(s, e, 'rec up')}
       ${workSets(e).map((x, k) => `<p class="line num"><span>${k + 1}ª série</span><b>${setTxt(x)}</b></p>`).join('')}${e.note ? `<p class="soft" style="margin-top:8px;overflow-wrap:anywhere">Anotação: ${esc(e.note)}</p>` : ''}</section>`).join('') +
+
     `<button class="btn bad" data-act="delsess">Excluir este registro</button>`;
 }
 function vSessao(id) {
@@ -642,9 +766,12 @@ function vSessao(id) {
     <div class="prep"></div>
     ${rirTxt(e) ? `<p class="last">Trabalho: <b>${rirTxt(e)}</b></p>` : ''}
     <div class="sets ${same ? '' : 'goals'}"><div class="sethead"><span></span>${same ? '' : '<span>meta</span>'}<span>kg</span><span>reps</span><span>feita</span></div>${setsHtml(e)}</div>
+    <div class="rec-box" aria-live="polite"></div>
     <div class="mini"><button data-act="addset">+ Série</button>${e.sets.filter(isWork).length > 1 ? `<button data-act="rmset">− Série</button>` : ''}<button data-act="rmentry">Tirar exercício</button></div>
     <textarea class="note" rows="1" maxlength="300" placeholder="Anotação" aria-label="Anotação de ${esc(e.name)}">${esc(e.note)}</textarea></section>`;
   });
+
+  h += `<section class="card"><h2>Anotação do treino</h2><textarea class="note" style="margin-top:10px" rows="2" maxlength="500" placeholder="Como foi o treino hoje?" aria-label="Anotação do treino">${esc(s.note)}</textarea></section>`;
   h += `<div class="stack"><button class="btn out" data-act="addentry">Adicionar exercício só neste dia</button>`;
   h += `<button class="btn main" data-act="finish">Terminar treino</button><button class="btn bad" data-act="delsess">Descartar treino</button>`;
   return h + `</div>`;
@@ -686,6 +813,8 @@ function refreshSets(s, i) {
     row.classList.toggle('done', !!x.done);
     row.querySelector('button').setAttribute('aria-pressed', !!x.done);
   });
+  const rec = sec.querySelector('.rec-box'), recNew = recordHtml(s, e, 'rec up');
+  if (rec.dataset.html !== recNew) { rec.dataset.html = recNew; rec.innerHTML = recNew; }
   sec.querySelector('.prep').innerHTML = prepHtml(s, e, i);
   document.getElementById('stats').innerHTML = statsHtml(s);
 }
@@ -731,7 +860,7 @@ function vFeitos(id) { // um treino do histórico: exercícios e dias
     const x = exHistory(n);
     return `<button class="item" data-act="exhist" data-n="${esc(n)}"><span class="grow"><b>${esc(n)}</b><span class="soft num">${x.length ? `${day(x[0].session.start)}: ${setsTxt(x[0].sets)}` : 'Ainda sem registro'}</span></span>${x.length > 1 ? diffTag(topSet(x.at(-1)), topSet(x[0])) : ''}${svg('next')}</button>`;
   }).join('')}</div>`;
-  if (w.done.length) h += `<h2 class="sub" style="margin-top:24px">Dias treinados</h2><div class="list">${w.done.map(s => `<button class="item" data-act="open" data-id="${s.id}"><span class="grow"><b class="num">${cap(WEEK[new Date(s.start).getDay()])}, ${dayY(s.start)}</b></span>${svg('next')}</button>`).join('')}</div>`;
+  if (w.done.length) h += `<h2 class="sub" style="margin-top:24px">Dias treinados</h2><div class="list">${w.done.map(s => `<button class="item" data-act="open" data-id="${s.id}"><span class="grow"><b class="num">${cap(WEEK[new Date(s.start).getDay()])}, ${dayY(s.start)}</b>${s.note ? `<span class="soft">${esc(s.note)}</span>` : ''}</span>${svg('next')}</button>`).join('')}</div>`;
   return h;
 }
 
@@ -741,6 +870,51 @@ const bestOf = hist => hist.flatMap(x => x.sets).reduce((b, t) => !b || (below(b
 // progresso: compara a melhor série de um dia com a de outro. A carga manda, mas subir a carga
 // e não chegar no mínimo da faixa de reps não é progresso
 const topSet = x => bestOf([x]);
+// recorde do dia: a melhor série passou de tudo que veio antes, sem ficar abaixo da faixa
+function recordOf(s, e) {
+  const old = bestOf(exHistory(e.name, s.start));
+  const now = bestOf([{sets:e.sets.filter(isWork).map((x, k) => ({...x, min:rangeAt(e, k).min || 0})).filter(x => x.done && x.r)}]);
+  if (!old || !now || below(now)) return null;
+  const w = (now.w || 0) - (old.w || 0);
+  return w > 0 || (!w && now.r > old.r) ? {now, old} : null;
+}
+const recordHtml = (s, e, cls) => { const r = recordOf(s, e); return r ? `<p class="${cls} num">Recorde! Antes era ${setTxt(r.old)}.</p>` : ''; };
+// gráfico: a melhor série de cada dia. Sem carga em nenhum dia, mostra as reps
+function chartHtml(hist) {
+  const tops = hist.map(x => [x.session.start, topSet(x)]), kg = tops.some(([, t]) => t.w);
+  return drawChart(`${kg ? 'Carga (kg)' : 'Repetições'} em cada treino`, tops.map(([at, t]) => ({at, v:kg ? t.w || 0 : t.r, txt:setTxt(t), low:below(t)})), kg ? 5 : 2);
+}
+let charts = []; // os gráficos da tela, para saber em qual dia foi o toque
+const chartRead = p => `<b class="num">${esc(p.txt)}</b>${day(p.at)}/${new Date(p.at).getFullYear()}${p.low ? ', abaixo da faixa' : ''}`;
+// list: {at, v, txt, low}, do mais novo para o mais velho. pad: folga quando todos os valores são iguais
+function drawChart(title, list, pad) {
+  const pts = [...list].reverse(), vals = pts.map(p => p.v);
+  const W = Math.max(260, Math.min(innerWidth, 560) - 64), H = 180, T = 12, B = 150;
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (lo === hi) { lo = Math.max(0, lo - pad); hi += pad; }
+  const step = [1, 2, 5, 10, 20, 50, 100, 200, 500].find(s => Math.ceil(hi / s) - Math.floor(lo / s) <= 4) || 1000;
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  const L = String(hi).length * 7 + 10, R = W - 8, t0 = pts[0].at, t1 = pts.at(-1).at, y = v => B - (v - lo) / (hi - lo) * (B - T);
+  pts.forEach((p, i) => { p.x = t1 > t0 ? L + 6 + (p.at - t0) / (t1 - t0) * (R - L - 6) : (L + R) / 2; p.y = y(vals[i]); });
+  charts.push({pts, W});
+  const ticks = []; for (let v = lo; v <= hi; v += step) ticks.push(v);
+  const far = new Date(t0).getFullYear() !== new Date(t1).getFullYear(), dt = t => new Date(t).toLocaleDateString('pt-BR', {day:'2-digit', month:'2-digit', ...(far ? {year:'2-digit'} : {})});
+  const last = pts.at(-1);
+  return `<section class="card chart"><h2>${title}</h2><p class="read" style="margin-top:8px">${chartRead(last)}</p>
+    <svg data-c="${charts.length - 1}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Gráfico, ${title}: de ${esc(pts[0].txt)} para ${esc(last.txt)}. Os valores de cada dia estão na lista abaixo.">
+    ${ticks.map(v => `<line class="grid" x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v)}</text>`).join('')}
+    <text x="${L}" y="${H - 8}">${dt(t0)}</text>${dt(t0) === dt(t1) ? '' : `<text x="${W}" y="${H - 8}" text-anchor="end">${dt(t1)}</text>`}
+    <line class="cur" x1="${last.x}" x2="${last.x}" y1="${T}" y2="${B}"/><polyline class="path" points="${pts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}"/>
+    ${pts.map(p => pts.length <= 20 || p.low ? `<circle class="${p.low ? 'low' : ''}" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="5"/>` : '').join('')}<circle class="sel ${last.low ? 'low' : ''}" cx="${last.x}" cy="${last.y}" r="7"/></svg>
+    <p class="soft">Toque no gráfico para ver cada dia.${pts.some(p => p.low) ? ' Em vermelho, abaixo da faixa.' : ''}</p></section>`;
+}
+function chartPick(ev) {
+  const el = ev.target.closest('.chart svg'), chart = el && charts[el.dataset.c]; if (!chart) return;
+  const b = el.getBoundingClientRect(), x = (ev.clientX - b.left) / b.width * chart.W, p = chart.pts.reduce((a, c) => Math.abs(c.x - x) < Math.abs(a.x - x) ? c : a);
+  const sel = el.querySelector('.sel'), cur = el.querySelector('.cur');
+  sel.setAttribute('cx', p.x); sel.setAttribute('cy', p.y); sel.classList.toggle('low', !!p.low); cur.setAttribute('x1', p.x); cur.setAttribute('x2', p.x);
+  el.parentNode.querySelector('.read').innerHTML = chartRead(p);
+}
 function diff(a, b) {
   const w = Math.round(((b.w || 0) - (a.w || 0)) * 100) / 100, r = b.r - a.r, sig = n => (n > 0 ? '+' : '−') + fmt(Math.abs(n)), reps = n => plural(Math.abs(n), 'rep', 'reps');
   const low = below(b) && (w > 0 || (!w && r < 0));
@@ -765,6 +939,7 @@ function vExercicio(name) {
   h += hist.length > 1 ? `<section class="card prog"><p class="soft">Seu progresso</p><p class="big num" data-dir="${d.dir}">${d.short}${d.pct ? ` <small>${d.pct}</small>` : ''}</p>${d.extra ? `<p>${d.extra}</p>` : ''}${d.low ? `<p data-dir="-1">Abaixo da faixa: o mínimo era ${topSet(now).min} reps</p>` : ''}
     <p class="line num"><span>Primeiro treino, ${dayY(first.session.start)}</span><b>${setTxt(topSet(first))}</b></p><p class="line num"><span>Último treino, ${dayY(now.session.start)}</span><b>${setTxt(topSet(now))}</b></p><p class="soft" style="margin-top:8px">Conta a melhor série de cada dia.</p></section>`
     : `<section class="card"><p class="soft">Faça este exercício mais uma vez para ver quanto você progrediu.</p></section>`;
+  if (hist.length > 1) h += chartHtml(hist);
   h += `<div class="stats"><div><b>${setTxt(b)}</b>melhor série</div><div><b>${hist.length}</b>${hist.length === 1 ? 'treino com ele' : 'treinos com ele'}</div></div><div class="list">`;
   return h + hist.map((x, i) => `<button class="item" data-act="open" data-id="${x.session.id}"><span class="grow"><span class="soft num">${day(x.session.start)}/${new Date(x.session.start).getFullYear()} · ${esc(x.session.name)}</span><b class="num">${setsTxt(x.sets)}</b>${x.note ? `<span class="soft">${esc(x.note)}</span>` : ''}</span>${hist[i + 1] ? diffTag(topSet(hist[i + 1]), topSet(x)) : ''}</button>`).join('') + `</div>`;
 }
@@ -775,12 +950,12 @@ function vBackup() {
   <div class="card stack"><h2>Recuperar uma cópia</h2><p>Escolha o arquivo que você guardou. Ele substitui o que está no app agora.</p><button class="btn" data-act="import">Escolher arquivo</button></div>`;
 }
 
-const TABS = [['treinos', 'Treinos', 'bar'], ['divisoes', 'Divisões', 'split'], ['historico', 'Histórico', 'cal'], ['exercicios', 'Exercícios', 'chart']];
+const TABS = [['treinos', 'Treinos', 'bar'], ['divisoes', 'Divisões', 'split'], ['cardio', 'Cardio', 'pulse'], ['historico', 'Histórico', 'cal'], ['exercicios', 'Exercícios', 'chart']];
 let lastHash = null, lastTab = '';
 function render() {
   const {page, id} = route();
-  ghostCache = {};
-  const views = {treinos:vTreinos, divisoes:vDivisoes, divisao:vDivisao, editar:vEditar, sessao:vSessao, historico:vHistorico, feitos:vFeitos, exercicios:vExercicios, exercicio:vExercicio, backup:vBackup};
+  ghostCache = {}; charts = [];
+  const views = {treinos:vTreinos, divisoes:vDivisoes, divisao:vDivisao, editar:vEditar, sessao:vSessao, historico:vHistorico, feitos:vFeitos, exercicios:vExercicios, exercicio:vExercicio, backup:vBackup, cardio:vCardio};
   const html = views[page] ? views[page](id) : null;
   if (html === null) { location.replace('#/treinos'); return; }
   const y = location.hash === lastHash ? scrollY : 0;
@@ -808,6 +983,17 @@ const acts = {
   open:d => go('/sessao/' + d.id), edit:d => go('/editar/' + d.id), exhist:d => go('/exercicio/' + encodeURIComponent(d.n)),
   histsplit:d => go('/historico/' + encodeURIComponent(d.id)), histwk:d => go('/feitos/' + encodeURIComponent(d.g + '|' + d.w)),
   split:d => go('/divisao/' + d.id), splits:() => go('/divisoes'), backup:() => go('/backup'),
+  cardiotype:d => go('/cardio/' + encodeURIComponent(d.n)),
+  async newcardio() { const r = await askCardio(); if (r) { db.cardios.push({id:uid(), at:Date.now(), ...r}); commit(); } },
+  async cardio(d) { // só o de hoje dá para mudar; os antigos, só excluir
+    const c = db.cardios.find(x => x.id === d.id); if (!c) return;
+    const today = sameDay(c.at, Date.now());
+    const r = today ? await askCardio(c) : await ask(`<h2>${esc(c.name)}</h2><p class="soft">${cap(WEEK[new Date(c.at).getDay()])}, ${dayY(c.at)}</p><p class="num" style="margin:4px 0 16px;overflow-wrap:anywhere">${cardioTxt(c)}${c.note ? `<br>${esc(c.note)}` : ''}</p><button class="btn main" value="ok">Fechar</button><button class="btn bad" style="margin-top:8px" value="del">Excluir cardio</button>`, (f, v) => v === 'del' ? {del:true} : {});
+    if (!r) return;
+    if (r.del) { if (!await confirmar('Excluir cardio?', `${c.name}, ${cardioTxt(c)}. Não dá para desfazer.`, 'Excluir', true)) return; db.cardios = db.cardios.filter(x => x !== c); if (route().id && !db.cardios.some(x => norm(x.name) === norm(route().id))) { save(); go('/cardio'); return; } }
+    else if (today) Object.assign(c, r);
+    commit();
+  },
   async newsplit() {
     const r = await askName('Nova divisão', '', 'Ex.: ABC, Superior e inferior'); if (!r) return;
     const sp = {id:uid(), name:r.name};
@@ -953,7 +1139,7 @@ document.getElementById('file').onchange = async ev => {
   const f = ev.target.files[0]; if (!f) return;
   let d = null; try { d = JSON.parse(await f.text()); } catch (e) {}
   if (!validDb(d)) { await ask(`<h2>Arquivo errado</h2><p style="margin-bottom:16px">Este arquivo não é uma cópia do LowLog. O que está no app não mudou.</p><button class="btn main" value="ok">Entendi</button>`); return; }
-  if (await confirmar('Recuperar esta cópia?', `Ela tem ${plural(d.workouts.length, 'treino montado', 'treinos montados')} e ${plural(d.sessions.length, 'dia registrado', 'dias registrados')}. Tudo que está no app agora será substituído.`, 'Substituir tudo', true)) { db = migrate(d); save(); go('/treinos'); render(); }
+  if (await confirmar('Recuperar esta cópia?', `Ela tem ${plural(d.workouts.length, 'treino montado', 'treinos montados')} e ${plural(d.sessions.length, 'dia registrado', 'dias registrados')}${d.cardios?.length ? `, mais ${plural(d.cardios.length, 'cardio', 'cardios')}` : ''}. Tudo que está no app agora será substituído.`, 'Substituir tudo', true)) { db = migrate(d); save(); go('/treinos'); render(); }
 };
 
 const ctx = el => { // treino ou sessão da tela, e em qual exercício/série foi o toque
@@ -965,13 +1151,14 @@ app.addEventListener('pointerdown', ev => {
   const b = ev.target.closest('[data-act=tick]'); tickBefore = null;
   if (b) { const [s, i, j] = ctx(b); tickBefore = s.entries[i].sets[j].done; }
 });
+for (const n of ['pointerdown', 'pointermove']) app.addEventListener(n, chartPick);
 app.addEventListener('click', ev => {
   const b = ev.target.closest('[data-act]'); if (!b) return;
   acts[b.dataset.act](b.dataset, ...ctx(b), b);
 });
 app.addEventListener('input', ev => {
   const t = ev.target, [s, i, j] = ctx(t); if (!s || !s.entries) return;
-  if (t.classList.contains('note')) s.entries[i].note = t.value;
+  if (t.classList.contains('note')) (s.entries[i] || s).note = t.value; // fora de um exercício, é a do treino
   else if (t.dataset.k) {
     const x = s.entries[i].sets[j];
     x[t.dataset.k] = t.dataset.k === 'r' ? int(t.value) : num(t.value);
