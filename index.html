@@ -140,9 +140,6 @@ dialog .stats>div:not(.bar){background:var(--field)}
 .tabs{position:fixed;inset:auto 0 0;background:#100c17;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
 .tabs nav{max-width:560px;margin:auto;display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
 @media (max-width:359px){.tabs nav a{font-size:10.5px}}
-.me{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
-.me button{border:0;background:var(--card);border-radius:18px;padding:14px 8px;font-size:13px;color:var(--soft);text-align:center}
-.me b{display:block;font-size:19px;letter-spacing:-.02em;line-height:1.3;color:var(--ink);font-variant-numeric:tabular-nums}
 .tabs a{display:grid;justify-items:center;gap:3px;padding:8px 0 9px;color:var(--soft);text-decoration:none;font-size:12px;font-weight:600}
 .tabs svg{width:min(56px,94%);height:30px;padding:4px 0;border-radius:15px}
 .tabs a[aria-current]{color:var(--ink)}
@@ -666,12 +663,37 @@ const GOALS = {massa:'Ganhar massa', secar:'Emagrecer', manter:'Manter o peso'};
 const dayEnd = t => new Date(t).setHours(23, 59, 59, 999);
 const goalOn = t => db.goals.findLast(g => g.at <= dayEnd(t)); // o objetivo que valia naquele dia
 const goalDir = (g, a, b) => { const x = Math.sign(Math.round((b.kg - a.kg) * 10)); return !g || g.type === 'manter' ? 0 : g.type === 'massa' ? x : -x || 0; };
-const askGoal = () => ask(`<h2>Qual é seu objetivo agora?</h2><div class="stack">${Object.entries(GOALS).map(([k, t]) => `<button class="btn ${db.goals.at(-1)?.type === k ? 'main' : ''}" value="${k}">${t}</button>`).join('')}<button class="btn bad" style="color:var(--soft)" value="cancel">Cancelar</button></div>`);
 function setGoal(type) {
   if (db.goals.at(-1)?.type === type) return;
   db.goals = db.goals.filter(g => !sameDay(g.at, Date.now())); // mudou de ideia no mesmo dia: vale o último
   if (db.goals.at(-1)?.type !== type) db.goals.push({type, at:Date.now()});
-  commit();
+}
+// a pessoa preenche tudo e só salva quando toca em Anotar, que aparece no fim
+let bodySaved = false;
+const todayWeight = () => db.weights.find(x => sameDay(x.at, Date.now()));
+function bodyForm() {
+  const {height, age} = db.body, w = todayWeight(), g = db.goals.at(-1)?.type;
+  return `<form class="card f" id="body" novalidate><div class="two"><label>Peso de hoje (kg)<input name="kg" inputmode="decimal" autocomplete="off" maxlength="6" value="${inp(w?.kg)}"></label><label>Altura (cm)<input name="h" inputmode="decimal" autocomplete="off" maxlength="5" value="${inp(height)}"></label></div>
+    <div class="two" style="grid-template-columns:2fr 3.4fr"><label>Idade<input name="age" inputmode="numeric" autocomplete="off" maxlength="3" value="${inp(age)}"></label><label>Objetivo<select name="goal" style="padding-left:10px;padding-right:6px"><option value="" ${g ? '' : 'selected'}></option>${Object.entries(GOALS).map(([k, t]) => `<option value="${k}" ${k === g ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
+    <p class="err" role="alert" style="margin:0"></p><p class="up" role="status" style="margin:0" ${bodySaved ? '' : 'hidden'}>Anotado!</p><button class="btn main" hidden>Anotar</button></form>`;
+}
+function bodyDraw(f) { // Anotar só aparece com tudo preenchido e alguma coisa nova
+  const v = [...f.elements].filter(x => x.name), changed = v.some(x => x.value.trim() !== (x.defaultValue ?? [...x.options].find(o => o.defaultSelected)?.value ?? ''));
+  f.querySelector('.btn').hidden = !changed || !v.every(x => x.value.trim() || (x.name === 'kg' && db.weights.length));
+  f.querySelector('.up').hidden = true; f.querySelector('.err').textContent = '';
+}
+function bodySave(f) {
+  const fail = t => { f.querySelector('.err').textContent = t; };
+  const kg = num(f.kg.value), age = int(f.age.value), w = todayWeight(); let h = num(f.h.value);
+  if (h && h < 3) h *= 100; // aceita 1,75 também
+  if (f.kg.value.trim() ? !kg || kg < 20 || kg > 400 : !db.weights.length) return fail('Confira o peso: ele é em kg.');
+  if (!h || h < 80 || h > 250) return fail('Confira a altura: ela é em centímetros.');
+  if (!age || age > 120) return fail('Confira a idade.');
+  if (!f.goal.value) return fail('Escolha o objetivo.');
+  db.body = {height:Math.round(h), age};
+  setGoal(f.goal.value);
+  if (kg) { const x = Math.round(kg * 100) / 100; if (w) w.kg = x; else db.weights.push({id:uid(), at:Date.now(), kg:x}); } // um peso por dia
+  document.activeElement?.blur(); bodySaved = true; commit(); bodySaved = false;
 }
 // progresso desde que o objetivo atual começou. Parte do último peso anotado até aquele dia
 function goalCard(list) {
@@ -684,11 +706,9 @@ function goalCard(list) {
     <p class="line num"><span>Começou em ${dayY(from.at)}</span><b>${fmt(from.kg)} kg</b></p><p class="line num"><span>Último, ${dayY(now.at)}</span><b>${fmt(now.kg)} kg</b></p>${total}</section>`;
 }
 function vCorpo() {
-  const list = weights(), now = list[0], {height, age} = db.body, today = now && sameDay(now.at, Date.now());
-  let h = `<div class="top"><h1>Corpo</h1></div><div class="me"><button data-act="newweight"><b>${now ? `${fmt(now.kg)} kg` : '–'}</b>Peso</button><button data-act="editbody"><b>${height ? `${(height / 100).toLocaleString('pt-BR', {minimumFractionDigits:2})} m` : '–'}</b>Altura</button><button data-act="editbody"><b>${age ? `${age} anos` : '–'}</b>Idade</button></div>
-    <div class="list"><button class="item" data-act="goal"><span class="grow"><span class="soft">Objetivo</span><b>${db.goals.length ? GOALS[db.goals.at(-1).type] : 'Escolher objetivo'}</b></span>${svg('next')}</button></div>
-    <button class="btn main" data-act="newweight" style="margin-bottom:20px">${svg(today ? 'edit' : 'plus')}${today ? 'Mudar o peso de hoje' : 'Anotar peso de hoje'}</button>`;
-  if (!now) return h + `<div class="empty"><b>Nenhum peso ainda</b>Anote seu peso de vez em quando para ver no gráfico quanto mudou.</div>`;
+  const list = weights(), now = list[0];
+  let h = `<div class="top"><h1>Corpo</h1></div>` + bodyForm();
+  if (!now) return h + `<div class="empty"><b>Nenhum peso ainda</b>Preencha tudo ali em cima e toque em Anotar. Depois, é só anotar o peso de vez em quando para ver no gráfico quanto mudou.</div>`;
   if (list.length > 1) {
     h += goalCard(list) +
       drawChart('Peso (kg)', list.map(x => ({at:x.at, v:x.kg, txt:`${fmt(x.kg)} kg`})), 2);
@@ -1073,31 +1093,10 @@ const acts = {
     else if (today) Object.assign(c, r);
     commit();
   },
-  async goal() { const r = await askGoal(); if (r) setGoal(r); },
-  async newweight() { // um peso por dia: anotar de novo no mesmo dia troca o de hoje
-    if (!db.goals.length) { const g = await askGoal(); if (!g) return; setGoal(g); } // o objetivo vem antes
-    const old = db.weights.find(x => sameDay(x.at, Date.now()));
-    const r = await ask(`<h2>Peso de hoje</h2><div class="f"><label>Peso (kg)<input name="kg" inputmode="decimal" autocomplete="off" maxlength="6" value="${inp(old?.kg)}"></label></div><p class="err" role="alert"></p><div class="row"><button class="btn" value="cancel">Cancelar</button><button class="btn main" value="ok">Salvar</button></div>${old ? '<button class="btn bad" style="margin-top:8px" value="del">Excluir o peso de hoje</button>' : ''}`,
-      (f, v) => { if (v === 'del') return {del:true}; const kg = num(f.kg.value); return !kg ? 'Coloque seu peso.' : kg < 20 || kg > 400 ? 'Confira o peso: ele é em kg.' : {kg:Math.round(kg * 100) / 100}; });
-    if (!r) return;
-    if (r.del) db.weights = db.weights.filter(x => x !== old);
-    else if (old) { old.kg = r.kg; old.at = Date.now(); }
-    else db.weights.push({id:uid(), at:Date.now(), kg:r.kg});
-    commit();
-  },
   async weight(d) { // os antigos, só excluir
     const x = db.weights.find(x => x.id === d.id); if (!x) return;
-    if (sameDay(x.at, Date.now())) return acts.newweight();
     const r = await ask(`<h2 class="num">${fmt(x.kg)} kg</h2><p class="soft" style="margin-bottom:16px">${cap(WEEK[new Date(x.at).getDay()])}, ${dayY(x.at)}</p><button class="btn main" value="ok">Fechar</button><button class="btn bad" style="margin-top:8px" value="del">Excluir este peso</button>`);
     if (r === 'del' && await confirmar('Excluir este peso?', `${fmt(x.kg)} kg, de ${dayY(x.at)}. Não dá para desfazer.`, 'Excluir', true)) { db.weights = db.weights.filter(y => y !== x); commit(); }
-  },
-  async editbody() {
-    const b = db.body, r = await ask(`<h2>Seus dados</h2><div class="f"><div class="two"><label>Altura (cm)<input name="h" inputmode="decimal" autocomplete="off" maxlength="5" value="${inp(b.height)}" placeholder="Ex.: 175"></label><label>Idade<input name="i" inputmode="numeric" autocomplete="off" maxlength="3" value="${inp(b.age)}"></label></div></div><p class="err" role="alert"></p><div class="row"><button class="btn" value="cancel">Cancelar</button><button class="btn main" value="ok">Salvar</button></div>`, f => {
-      let h = num(f.h.value); if (h && h < 3) h *= 100; // aceita 1,75 também
-      const age = int(f.i.value); h = h ? Math.round(h) : null;
-      return h && (h < 80 || h > 250) ? 'Confira a altura: ela é em centímetros.' : age && age > 120 ? 'Confira a idade.' : {height:h, age:age || null};
-    });
-    if (r) { db.body = r; commit(); }
   },
   async newsplit() {
     const r = await askName('Nova divisão', '', 'Ex.: ABC, Superior e inferior'); if (!r) return;
@@ -1284,6 +1283,8 @@ app.addEventListener('focusout', ev => { if ('clock' in ev.target.dataset && !ev
 // ao editar, tocar no número já seleciona: é só digitar por cima
 dlg.addEventListener('focusin', ev => { if (ev.target.inputMode === 'numeric') ev.target.select(); });
 app.addEventListener('focusin', ev => { if (ev.target.dataset.k) ev.target.select(); });
+app.addEventListener('input', ev => { const f = ev.target.closest('#body'); if (f) bodyDraw(f); });
+app.addEventListener('submit', ev => { ev.preventDefault(); if (ev.target.id === 'body' && !ev.target.querySelector('.btn').hidden) bodySave(ev.target); });
 app.addEventListener('keydown', ev => { // Enter pula para o próximo campo
   if (ev.key !== 'Enter' || !ev.target.dataset.k) return;
   ev.preventDefault();
