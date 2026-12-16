@@ -145,6 +145,11 @@ dialog h2{margin-bottom:16px;font-size:22px;letter-spacing:-.02em}
 .plan-grid .col{align-self:end;align-items:end;line-height:1.2}
 .boxes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .f .plan-grid input{text-align:center;padding:12px 4px}
+.code{font-size:14px;overflow-wrap:anywhere;margin-bottom:16px}
+.f .code{margin:0;color:var(--ink);font-weight:500}
+.got{max-height:34dvh;overflow:auto;margin-bottom:16px;font-size:15px;color:var(--soft);overflow-wrap:anywhere}
+.got p+p{margin-top:12px}
+.got b{display:block;color:var(--ink)}
 .err{color:var(--bad);font-size:14px;font-weight:600;margin-bottom:12px}
 .err:empty{display:none}
 @media (max-width:600px){dialog{margin-bottom:calc(12px + env(safe-area-inset-bottom))}}
@@ -268,6 +273,7 @@ const I = {
   ok:'<path d="M5 13l4 4L19 7"/>', x:'<path d="M6 6l12 12M18 6L6 18"/>',
   bar:'<path d="M2 12h20M6 6v12M18 6v12M9 8v8M15 8v8"/>', cal:'<path d="M4 6h16v14H4zM4 11h16M8 3v4M16 3v4"/>',
   next:'<path d="M9 5l7 7-7 7"/>', plus:'<path d="M12 5v14M5 12h14"/>', play:'<path d="M8 5l11 7-11 7z"/>', split:'<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',
+  share:'<path d="M12 15V4M8 8l4-4 4 4M5 13v7h14v-7"/>', paste:'<path d="M8 5H5v16h14V5h-3M8 3h8v4H8zM9 13h6M9 17h4"/>',
   chart:'<path d="M4 19l5-7 4 3 7-10"/>', disk:'<path d="M12 4v11M7 10l5 5 5-5M4 20h16"/>'
 };
 const svg = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
@@ -401,6 +407,68 @@ const askExercise = (titulo, e = {name:'', sets:'', min:'', max:''}, tirar = fal
   return res;
 };
 
+/* ---------- código para passar treino ---------- */
+// O treino inteiro vai dentro do código, então não precisa de servidor. Cargas e histórico não vão.
+// LOWLOG1:<conteúdo>:<conferência>, onde a conferência pega código cortado ou mexido
+const APP_URL = 'https://gustavogomes2.github.io/lowlog/';
+const packSets = rs => { // séries iguais seguidas viram uma só: 3x6-8@80
+  const g = [];
+  for (const x of rs) { const t = `x${x.min ? `${x.min}-${x.max}` : ''}${x.pct ? '@' + x.pct : ''}`, l = g.at(-1); if (l && l[1] === t) l[0]++; else g.push([1, t]); }
+  return g.map(x => x.join('')).join();
+};
+const times = (n, x) => Array.from({length:n || 0}, () => x);
+const packEx = e => [e.name, e.rir ?? '', packSets(Array.from({length:e.sets}, (_, i) => rangeAt(e, i))), packSets(feedsOf(e)), packSets(times(e.warm, {min:e.warmMin, max:e.warmMax, pct:e.warmPct}))];
+const checksum = s => { let h = 5381; for (const c of s) h = (h * 33 ^ c.charCodeAt(0)) >>> 0; return h.toString(36).padStart(7, '0'); };
+function makeCode(splitName, days) { // splitName vazio: é um treino só
+  const bytes = new TextEncoder().encode(JSON.stringify([splitName, days.map(w => [w.name, w.exercises.map(packEx)])]));
+  const body = btoa(Array.from(bytes, b => String.fromCharCode(b)).join('')).replace(/=+$/, '');
+  return `LOWLOG1:${body}:${checksum(body)}`;
+}
+// o código vem de outra pessoa: só entra texto curto e número dentro do limite. Qualquer outra coisa é recusada
+function readCode(text) {
+  const all = text.replace(/[\u200b-\u200f\u2060\ufeff]/g, ''), m = /LOWLOG1:([A-Za-z0-9+/\s]+):([0-9a-z]{7})/.exec(all);
+  if (!m) return /LOWLOG1:/.test(all) ? 'O código está incompleto. Copie a mensagem inteira e cole de novo.' : /LOWLOG\d/.test(all) ? 'Este código é de uma versão mais nova do app. Feche e abra o LowLog para atualizar.' : 'Não achei um código do LowLog nesse texto.';
+  const body = m[1].replace(/\s/g, '');
+  if (checksum(body) !== m[2]) return 'O código está incompleto ou foi alterado. Copie a mensagem inteira e cole de novo.';
+  const txt = (v, max) => { if (typeof v !== 'string' || !v.trim()) throw 0; return v.trim().slice(0, max); };
+  const sets = (v, top, need) => {
+    if (typeof v !== 'string') throw 0;
+    const out = [];
+    for (const p of v ? v.split(',') : []) {
+      const g = /^(\d{1,2})x(?:(\d{1,2})-(\d{1,2}))?(?:@(\d{1,3}))?$/.exec(p); if (!g) throw 0;
+      const [n, a, b, pct] = g.slice(1).map(x => x ? +x : null);
+      if (!n || (need && !a) || (a !== null && (!a || a > b)) || pct > 100) throw 0;
+      for (let i = 0; i < n; i++) out.push({min:a, max:b, pct});
+    }
+    if (out.length > top || (need && !out.length)) throw 0;
+    return out;
+  };
+  const list = (v, top) => { if (!Array.isArray(v) || !v.length || v.length > top) throw 0; return v; };
+  try {
+    const [split, days] = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(body), c => c.charCodeAt(0))));
+    return {split:split ? txt(split, 40) : '', days:list(days, 30).map(([name, exs]) => ({name:txt(name, 40), exercises:list(exs, 60).map(([n, rir, w, f, a]) => {
+      const ranges = sets(w, 20, true), feeds = sets(f, 10), warm = sets(a, 20);
+      return {name:txt(n, 60), warm:warm.length, warmMin:warm[0]?.min ?? null, warmMax:warm[0]?.max ?? null, warmPct:warm[0]?.pct ?? null, feed:feeds.length, feeds, sets:ranges.length, ranges,
+        min:Math.min(...ranges.map(x => x.min)), max:Math.max(...ranges.map(x => x.max)), rir:RIRS.some(x => x[0] === rir) ? rir : ''};
+    })}))};
+  } catch (e) { return 'Não consegui ler este código. Peça para a pessoa gerar outro.'; }
+}
+async function shareCode(titulo, nome, splitName, days) {
+  const msg = `${nome}, no LowLog\nPara usar: copie esta mensagem inteira, abra o app e toque em Divisões > Colar código.\nO app: ${APP_URL}\n\n${makeCode(splitName, days)}`;
+  const canSend = navigator.share && matchMedia('(pointer:coarse)').matches;
+  const res = ask(`<h2>${titulo}</h2><p class="soft" style="margin-bottom:16px;font-size:16px">Mande esta mensagem para o seu celular ou para outra pessoa. Vão os exercícios, as séries e as repetições. Suas cargas e seu histórico não vão.</p>
+    <textarea class="code" readonly rows="6" aria-label="Mensagem com o código">${esc(msg)}</textarea>
+    <div class="stack">${canSend ? '<button class="btn main" type="button" data-send>Enviar</button>' : ''}<button class="btn ${canSend ? '' : 'main'}" type="button" data-copy>Copiar código</button><button class="btn" value="cancel">Fechar</button></div>`);
+  const box = dlg.querySelector('.code'), copy = dlg.querySelector('[data-copy]'), send = dlg.querySelector('[data-send]');
+  if (send) send.onclick = () => navigator.share({text:msg}).catch(() => {});
+  copy.onclick = async () => {
+    let ok = true;
+    try { await navigator.clipboard.writeText(msg); } catch (e) { box.focus(); box.select(); ok = document.execCommand('copy'); }
+    copy.textContent = ok ? 'Copiado. Agora é só colar na conversa' : 'Não deu para copiar. Segure o dedo no texto acima';
+  };
+  return res;
+}
+
 /* ---------- telas ---------- */
 const app = document.getElementById('app'), tabs = document.getElementById('tabs');
 const go = h => { location.hash = h; };
@@ -437,10 +505,12 @@ function weekHtml() {
 }
 const exNames = es => es.map(e => esc(e.name)).join(', ');
 
+const PASTE = `<button class="btn" data-act="paste">${svg('paste')}Colar código</button>`;
+
 // tela de treinar: nada de montar ou configurar aqui
 function vTreinos() {
   const a = active(), sp = currentSplit();
-  if (!sp && !a) return `<h1 class="welcome">${LOGO}</h1><div class="empty"><b>Monte sua divisão</b>Crie uma divisão, como ABC, e coloque dentro dela cada dia de treino.</div><button class="btn main" data-act="newsplit">${svg('plus')}Criar divisão</button>`;
+  if (!sp && !a) return `<h1 class="welcome">${LOGO}</h1><div class="empty"><b>Monte sua divisão</b>Crie uma divisão, como ABC, e coloque dentro dela cada dia de treino.</div><div class="stack"><button class="btn main" data-act="newsplit">${svg('plus')}Criar divisão</button>${PASTE}</div>`;
   let h = `<div class="brand">${LOGO}</div><div class="top"><h1>${sp ? `<span class="kicker">Divisão atual</span>${esc(sp.name)}` : 'Treino livre'}</h1></div>` + weekHtml();
   const days = sp ? daysOf(sp) : [], next = sp && nextDay(sp);
   if (a) {
@@ -461,20 +531,20 @@ function vTreinos() {
 
 function vDivisoes() {
   let h = `<div class="top"><h1>Divisões</h1></div>`;
-  if (!db.splits.length) return h + `<div class="empty">${RINGS}<b>Nenhuma divisão ainda</b>A divisão junta os seus dias de treino, como ABC ou Superior e inferior.</div><button class="btn main" data-act="newsplit">${svg('plus')}Criar divisão</button>`;
+  if (!db.splits.length) return h + `<div class="empty">${RINGS}<b>Nenhuma divisão ainda</b>A divisão junta os seus dias de treino, como ABC ou Superior e inferior.</div><div class="stack"><button class="btn main" data-act="newsplit">${svg('plus')}Criar divisão</button>${PASTE}</div>`;
   const cur = currentSplit();
   h += [cur, ...db.splits.filter(x => x !== cur)].map(sp => {
     const days = daysOf(sp);
     return `<button class="split ${sp === cur ? 'cur' : ''}" data-act="split" data-id="${sp.id}"><span class="row"><span class="grow"><h2>${esc(sp.name)}</h2><span class="soft">${plural(days.length, 'treino', 'treinos')}</span></span>${sp === cur ? '<span class="tag">Atual</span>' : ''}${svg('next')}</span>${days.length ? `<span class="days">${days.map(w => badge(w, 'sm')).join('')}</span>` : ''}</button>`;
   }).join('');
-  return h + `<button class="btn out" data-act="newsplit">${svg('plus')}Nova divisão</button>`;
+  return h + `<div class="stack"><button class="btn out" data-act="newsplit">${svg('plus')}Nova divisão</button>${PASTE}</div>`;
 }
 
 function vDivisao(id) {
   const sp = splitById(id);
   if (!sp) return null;
   const days = daysOf(sp), cur = sp === currentSplit();
-  let h = `<div class="top">${ib('splits', 'back', 'Voltar')}<h1>${cur ? '<span class="kicker">Divisão atual</span>' : ''}${esc(sp.name)}</h1>${ib('editsplit', 'edit', 'Editar divisão ' + sp.name)}</div>`;
+  let h = `<div class="top">${ib('splits', 'back', 'Voltar')}<h1>${cur ? '<span class="kicker">Divisão atual</span>' : ''}${esc(sp.name)}</h1>${days.some(w => w.exercises.length) ? ib('sharesplit', 'share', 'Compartilhar divisão ' + sp.name) : ''}${ib('editsplit', 'edit', 'Editar divisão ' + sp.name)}</div>`;
   if (!days.length) h += `<div class="empty"><b>Agora crie os treinos</b>Um para cada dia, como Treino A, Treino B e Treino C.</div>`;
   else h += `<div class="list">${days.map(w => `<button class="item" data-act="edit" data-id="${w.id}">${badge(w)}<span class="grow"><b>${esc(w.name)}</b><span class="soft">${w.exercises.length ? plural(w.exercises.length, 'exercício', 'exercícios') : 'Toque para colocar exercícios'}</span></span>${svg('next')}</button>`).join('')}</div>`;
   h += `<div class="stack"><button class="btn ${days.length ? 'out' : 'main'}" data-act="new">${svg('plus')}${days.length ? 'Adicionar treino' : 'Criar primeiro treino'}</button>`;
@@ -484,7 +554,7 @@ function vDivisao(id) {
 function vEditar(id) {
   const w = db.workouts.find(x => x.id === id);
   if (!w) return null;
-  let h = `<div class="top">${ib('back2split', 'back', 'Voltar')}<h1>${esc(w.name)}</h1>${ib('rename', 'edit', 'Mudar nome do treino')}</div>`;
+  let h = `<div class="top">${ib('back2split', 'back', 'Voltar')}<h1>${esc(w.name)}</h1>${w.exercises.length ? ib('sharewk', 'share', 'Compartilhar treino') : ''}${ib('rename', 'edit', 'Mudar nome do treino')}</div>`;
   if (!w.exercises.length) h += `<div class="empty"><b>Treino vazio</b>Adicione o primeiro exercício.</div>`;
   else h += `<div class="list">` + w.exercises.map((e, i) => `<div class="item" style="padding:6px 4px 6px 16px;gap:0"><button data-act="ex" data-i="${i}" style="flex:1;min-width:0;background:none;border:0;padding:10px 0;text-align:left;overflow-wrap:anywhere"><b>${esc(e.name)}</b><span class="plan">${plural(e.sets, 'série', 'séries')}${allSame(workRanges(e)) ? ` de ${rng(rangeAt(e, 0))} reps` : `: ${workRanges(e).map(x => rangeStr(x.min, x.max) + (x.pct ? ` (${x.pct}%)` : '')).join(', ')}`}</span>${rirTxt(e) ? `<span class="soft" style="display:block">${rirTxt(e)[0].toUpperCase() + rirTxt(e).slice(1)}</span>` : ''}${prepLines(e).map(([l, t]) => `<span class="soft" style="display:block">${l}: ${t}</span>`).join('')}</button>
     ${ib('mv', 'up', 'Subir ' + e.name, `data-i="${i}" data-d="-1" ${i ? '' : 'disabled'}`)}${ib('mv', 'down', 'Descer ' + e.name, `data-i="${i}" data-d="1" ${i < w.exercises.length - 1 ? '' : 'disabled'}`)}</div>`).join('') + `</div>`;
@@ -654,6 +724,28 @@ const acts = {
       if (db.currentSplit === sp.id) db.currentSplit = db.splits[0]?.id ?? null;
       save(); go('/divisoes');
     }
+  },
+  sharesplit:(d, sp) => shareCode('Compartilhar divisão', 'Divisão ' + sp.name, sp.name, daysOf(sp).filter(w => w.exercises.length)),
+  sharewk:(d, w) => shareCode('Compartilhar treino', w.name, '', [w]),
+  async paste() {
+    const c = await ask(`<h2>Colar código</h2><div class="f"><label>Cole aqui a mensagem que você recebeu<textarea class="code" name="c" rows="6" autocomplete="off" spellcheck="false"></textarea></label></div>
+      <p class="err" role="alert"></p><div class="row"><button class="btn" value="cancel">Cancelar</button><button class="btn main" value="ok">Continuar</button></div>`, f => f.c.value.trim() ? readCode(f.c.value) : 'Cole o código primeiro.');
+    if (!c) return;
+    const cur = currentSplit(), NEW = 'Treinos recebidos';
+    const r = await ask(`<h2>${esc(c.split || c.days[0].name)}</h2><div class="got">${c.days.map(w => `<p>${c.split ? `<b>${esc(w.name)}</b>` : ''}${exNames(w.exercises)}</p>`).join('')}</div>
+      ${c.split || !cur ? '' : `<div class="f"><label>Colocar em qual divisão?<select name="s">${[cur, ...db.splits.filter(x => x !== cur)].map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}<option value="">Criar uma divisão nova</option></select></label></div>`}
+      <p class="soft" style="margin-bottom:16px">Entra junto com o que você já tem. Nada é apagado.</p>
+      <div class="row"><button class="btn" value="cancel">Cancelar</button><button class="btn main" value="ok">Adicionar</button></div>`, f => ({id:f.s?.value}));
+    if (!r) return;
+    let sp = r.id && splitById(r.id);
+    if (!sp) {
+      const base = c.split || NEW; let name = base;
+      for (let i = 2; db.splits.some(x => norm(x.name) === norm(name)); i++) name = `${base} ${i}`;
+      db.splits.push(sp = {id:uid(), name});
+      if (db.splits.length === 1) db.currentSplit = sp.id;
+    }
+    for (const w of c.days) db.workouts.push({id:uid(), splitId:sp.id, ...w});
+    save(); go('/divisao/' + sp.id);
   },
   usesplit(d, sp) { db.currentSplit = sp.id; save(); go('/treinos'); },
   back2split:(d, w) => go(splitHref(splitById(w.splitId))),
