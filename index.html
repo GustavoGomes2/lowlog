@@ -85,6 +85,10 @@ svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-lin
 .split{display:block;width:100%;border:0;text-align:left;background:var(--card);border-radius:20px;padding:18px 16px;margin-bottom:12px}
 .split.cur{box-shadow:inset 0 0 0 2px var(--accent)}
 .split .days{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.item[hidden],.list[hidden],.empty[hidden]{display:none}
+.find{width:100%;min-height:54px;margin-bottom:16px;padding:12px 16px;border:0;border-radius:14px;background:var(--field);font-size:17px;font-weight:600;-webkit-appearance:none;appearance:none}
+.find::placeholder{color:var(--soft);opacity:1;font-weight:500}
+.find::-webkit-search-cancel-button{filter:brightness(0) invert(1);opacity:.7;cursor:pointer}
 .empty{padding:40px 16px;text-align:center;color:var(--soft)}
 .empty .rings{--cut:var(--bg);display:block;width:104px;height:104px;margin:0 auto 20px;color:var(--accent);stroke:none}
 .empty b{display:block;color:var(--ink);font-size:20px;letter-spacing:-.01em;margin-bottom:6px}
@@ -1071,13 +1075,23 @@ function diff(a, b) {
     pct:w && a.w ? `${sig(Math.round(w / a.w * 1000) / 10)}%` : '', extra:w && r ? `com ${reps(r)} a ${r > 0 ? 'mais' : 'menos'}` : !w && r && b.w ? 'com a mesma carga' : ''};
 }
 const diffTag = (a, b) => { const d = diff(a, b); return `<span class="diff num" data-dir="${d.dir}">${d.short}${d.low ? '<small>abaixo da faixa</small>' : ''}</span>`; };
+// pesquisa dos exercícios: cada palavra pode estar no nome ou no músculo, sem ligar para acento
+let exFind = '';
+function exFilter() {
+  const words = norm(exFind).split(' '); let any = false;
+  for (const b of app.querySelectorAll('[data-find]')) { b.hidden = !words.every(x => b.dataset.find.includes(x)); any ||= !b.hidden; }
+  app.querySelector('#exlist').hidden = !any;
+  app.querySelector('#exnone').hidden = any;
+}
 function vExercicios() {
   const n = knownNames();
+  if (!/^#\/exercicios?(\/|$)/.test(lastHash || '')) exFind = ''; // só guarda a pesquisa ao voltar de um exercício
   let h = `<div class="top"><h1>Exercícios</h1></div>`;
   if (!n.length) return h + `<div class="empty"><b>Nenhum exercício</b>Os exercícios dos seus treinos aparecem aqui, com a melhor carga de cada um.</div>`;
-  return h + `<div class="list">` + n.map(x => {
+  h += `<input class="find" type="search" id="exfind" autocomplete="off" enterkeyhint="search" maxlength="60" aria-label="Pesquisar exercício ou músculo" placeholder="Pesquisar exercício ou músculo" value="${esc(exFind)}"><div class="empty" id="exnone" role="status" hidden><b>Nada encontrado</b>Confira se o nome está escrito certo.</div>`;
+  return h + `<div class="list" id="exlist">` + n.map(x => {
     const b = bestOf(exHistory(x));
-    return `<button class="item" data-act="exhist" data-n="${esc(x)}"><span class="grow"><b>${esc(x)}</b>${b ? '' : '<span class="soft">Ainda sem registro</span>'}</span>${b ? `<span class="val num">${setTxt(b)}</span>` : ''}${svg('next')}</button>`;
+    return `<button class="item" data-act="exhist" data-n="${esc(x)}" data-find="${esc(norm(x + ' ' + muscleOf(x)))}"><span class="grow"><b>${esc(x)}</b>${b ? '' : '<span class="soft">Ainda sem registro</span>'}</span>${b ? `<span class="val num">${setTxt(b)}</span>` : ''}${svg('next')}</button>`;
   }).join('') + `</div>`;
 }
 function vExercicio(name) {
@@ -1109,6 +1123,7 @@ function render() {
   if (html === null) { location.replace('#/treinos'); return; }
   const y = location.hash === lastHash ? scrollY : 0;
   app.innerHTML = html;
+  if (exFind && app.querySelector('#exfind')) exFilter();
   const sess = page === 'sessao' && db.sessions.find(x => x.id === id);
   if (sess && !sess.end) sess.entries.forEach((e, i) => refreshSets(sess, i));
   const cur = page === 'editar' || page === 'divisao' ? 'divisoes' : page === 'backup' || page === 'feitos' ? 'historico' : page === 'exercicio' ? (lastTab === 'historico' ? lastTab : 'exercicios') : sess ? (sess.end ? 'historico' : 'treinos') : page;
@@ -1350,6 +1365,8 @@ app.addEventListener('focusout', ev => { if ('clock' in ev.target.dataset && !ev
 // ao editar, tocar no número já seleciona: é só digitar por cima
 dlg.addEventListener('focusin', ev => { if (ev.target.inputMode === 'numeric') ev.target.select(); });
 app.addEventListener('focusin', ev => { if (ev.target.dataset.k) ev.target.select(); });
+app.addEventListener('input', ev => { if (ev.target.id === 'exfind') { exFind = ev.target.value; exFilter(); } });
+app.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.id === 'exfind') ev.target.blur(); }); // fecha o teclado
 app.addEventListener('input', ev => { const f = ev.target.closest('#body'); if (f) bodyDraw(f); });
 app.addEventListener('submit', ev => { ev.preventDefault(); if (ev.target.id === 'body' && !ev.target.querySelector('.btn').hidden) bodySave(ev.target); });
 app.addEventListener('keydown', ev => { // Enter pula para o próximo campo
