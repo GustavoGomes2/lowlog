@@ -104,6 +104,18 @@ svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-lin
 .prep .load{margin-left:auto;white-space:nowrap}
 .prep .load b{color:var(--lilac);font-size:16px;margin-right:4px}
 .up{font-size:14px;font-weight:700;color:var(--ok);background:var(--ok-bg);padding:10px 12px;border-radius:12px;margin:8px 0}
+.stall{font-size:14px;color:#ffc56e;background:#33260f;padding:10px 12px;border-radius:12px;margin:8px 0}
+.stall.big{margin:0 0 12px;padding:14px 16px;border-radius:18px;font-size:15px}
+.stall b{display:block}
+.still{display:block;font-size:14px;color:#ffc56e}
+.pin{display:flex;width:100%;align-items:center;gap:10px;margin:4px 0 10px;padding:10px 12px;min-height:44px;border:0;border-left:4px solid var(--accent);border-radius:12px;background:var(--field);text-align:left;font-weight:600;font-size:15px}
+.pin span{flex:1;min-width:0;overflow-wrap:anywhere;white-space:pre-line}
+.pin svg{flex:none;width:18px;height:18px;color:var(--soft)}
+.top+.pin{margin-bottom:12px}
+.month{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.best{display:block;width:100%;border:0;text-align:left}
+.best>*{display:block;overflow-wrap:anywhere}
+.best>b{font-size:20px}
 .rec:empty{display:none}
 .rec{margin:10px 0}
 i.tag{font-style:normal}
@@ -236,7 +248,7 @@ dialog h2{margin-bottom:16px;font-size:22px;letter-spacing:-.02em}
 /* ---------- dados ---------- */
 // não trocar: é onde os treinos já estão salvos (o app se chamava Meu Treino)
 const KEY = 'meu-treino-v1';
-const blank = () => ({version:2, splits:[], currentSplit:null, workouts:[], sessions:[], cardios:[], cards:[], weights:[], body:{}, goals:[]});
+const blank = () => ({version:2, splits:[], currentSplit:null, workouts:[], sessions:[], cardios:[], cards:[], weights:[], body:{}, goals:[], pins:[]});
 const validDb = d => d && Array.isArray(d.workouts) && Array.isArray(d.sessions) &&
   d.workouts.every(w => w && w.id && typeof w.name === 'string' && Array.isArray(w.exercises)) &&
   d.sessions.every(s => s && s.id && Array.isArray(s.entries) && s.entries.every(e => e && typeof e.name === 'string' && Array.isArray(e.sets)));
@@ -262,6 +274,8 @@ function migrate(d) {
   d.body = {height:n(d.body?.height), age:n(d.body?.age)};
   // objetivos, do mais velho para o mais novo: {type, at}. Vale o último
   d.goals = (Array.isArray(d.goals) ? d.goals : []).filter(x => x && ['massa', 'secar', 'manter'].includes(x.type) && Number.isFinite(x.at)).map(x => ({type:x.type, at:x.at})).sort((a, b) => a.at - b.at);
+  // anotação fixa, uma por exercício: {name, note}
+  d.pins = (Array.isArray(d.pins) ? d.pins : []).filter(x => x && str(x.name).trim() && str(x.note).trim()).map(x => ({name:x.name, note:x.note}));
   d.version = 2;
   return d;
 }
@@ -914,14 +928,16 @@ function vSessao(id) {
     const same = allSame(workRanges(e));
     const top = last && last.sets.length >= e.sets.filter(isWork).length && last.sets.every((x, k) => x.r >= rangeAt(e, k).max);
     h += `<section class="card" data-e="${i}"><div class="row"><button class="exname" data-act="exhist" data-n="${esc(e.name)}">${esc(e.name)}</button>${same ? `<span class="range">${rng(rangeAt(e, 0))} reps</span>` : ''}</div>
+    ${pinHtml(e.name)}
     <p class="last num">${last ? `Última vez, ${day(last.session.start)}: <b>${setsTxt(last.sets)}</b>${last.note ? `<br>Anotação: ${esc(last.note)}` : ''}` : 'Primeira vez neste exercício'}</p>
-    ${top ? `<p class="up">${same ? `Você fechou ${rangeAt(e, 0).max} ou mais em todas.` : 'Você bateu o máximo em todas as séries.'} Dá para subir a carga.</p>` : ''}
+    ${top ? `<p class="up">${same ? `Você fechou ${rangeAt(e, 0).max} ou mais em todas.` : 'Você bateu o máximo em todas as séries.'} Dá para subir a carga.</p>` : stallHtml(exHistory(e.name, s.start), 'stall')}
     <div class="prep"></div>
     ${rirTxt(e) ? `<p class="last">Trabalho: <b>${rirTxt(e)}</b></p>` : ''}
     <div class="sets ${same ? '' : 'goals'}"><div class="sethead"><span></span>${same ? '' : '<span>meta</span>'}<span>kg</span><span>reps</span><span>feita</span></div>${setsHtml(e)}</div>
     <div class="rec-box" aria-live="polite"></div>
     <div class="mini"><button data-act="addset">+ Série</button>${e.sets.filter(isWork).length > 1 ? `<button data-act="rmset">− Série</button>` : ''}<button data-act="rmentry">Tirar exercício</button></div>
-    <textarea class="note" rows="1" maxlength="300" placeholder="Anotação" aria-label="Anotação de ${esc(e.name)}">${esc(e.note)}</textarea></section>`;
+    ${pinOf(e.name) ? '' : `<div class="mini"><button data-act="pin" data-n="${esc(e.name)}">+ Anotação fixa</button></div>`}
+    <textarea class="note" rows="1" maxlength="300" placeholder="Anotação de hoje" aria-label="Anotação de hoje de ${esc(e.name)}">${esc(e.note)}</textarea></section>`;
   });
 
   h += `<section class="card"><h2>Anotação do treino</h2><textarea class="note" style="margin-top:10px" rows="2" maxlength="500" placeholder="Como foi o treino hoje?" aria-label="Anotação do treino">${esc(s.note)}</textarea></section>`;
@@ -1002,7 +1018,42 @@ function vHistorico(id) {
   }
   const h = `<div class="top"><h1>Histórico</h1><button class="link" data-act="backup">${svg('disk')}Backup</button></div>`, tree = histTree();
   if (!tree.length) return h + `<div class="empty"><b>Nada por aqui ainda</b>Crie uma divisão e termine um treino para ver suas cargas aqui.</div>`;
-  return h + `<div class="list">${tree.map(g => `<button class="item" data-act="histsplit" data-id="${esc(g.key)}"><span class="grow"><b>${esc(g.name)}</b><span class="soft num">${lastDone(g.works.flatMap(w => w.done).sort((a, b) => b.start - a.start))}</span></span>${svg('next')}</button>`).join('')}</div>`;
+  const key = monthKey(Date.now()), n = finished().filter(s => monthKey(s.start) === key).length;
+  return h + `<div class="list"><button class="item" data-act="month" data-m="${key}"><span class="grow"><b>Resumo do mês</b><span class="soft num">${monthTxt(key)}: ${plural(n, 'treino', 'treinos')}</span></span>${svg('next')}</button></div><div class="list">${tree.map(g => `<button class="item" data-act="histsplit" data-id="${esc(g.key)}"><span class="grow"><b>${esc(g.name)}</b><span class="soft num">${lastDone(g.works.flatMap(w => w.done).sort((a, b) => b.start - a.start))}</span></span>${svg('next')}</button>`).join('')}</div>`;
+}
+/* ---------- resumo do mês ---------- */
+const monthKey = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+const monthTxt = k => { const [y, m] = k.split('-'), t = cap(new Date(+y, m - 1, 1).toLocaleDateString('pt-BR', {month:'long'})); return +y === new Date().getFullYear() ? t : `${t} de ${y}`; };
+const monthsDone = () => [...new Set([...finished().map(s => s.start), ...db.cardios.map(c => c.at), Date.now()].map(monthKey))].sort();
+function monthData(key) {
+  const list = finished().filter(s => monthKey(s.start) === key), cards = cardios().filter(c => monthKey(c.at) === key), recs = new Map(), ups = [];
+  for (const s of list) for (const n of new Set(s.entries.map(e => norm(e.name)))) {
+    const hit = s.entries.filter(e => norm(e.name) === n).map(e => [e, recordOf(s, e)]).find(x => x[1]);
+    if (hit) { const r = recs.get(n) || {name:hit[0].name, n:0, txt:setTxt(hit[1].now)}; r.n++; recs.set(n, r); } // do mais novo para o mais velho: fica o último
+  }
+  // evolução: da última vez antes do mês (ou da primeira do mês) até a melhor série do mês
+  for (const name of new Map(list.flatMap(s => s.entries.filter(e => workSets(e).length).map(e => [norm(e.name), e.name]))).values()) {
+    const h = exHistory(name), mine = h.filter(x => monthKey(x.session.start) === key), base = h.find(x => x.session.start < mine.at(-1)?.session.start) || mine.at(-1);
+    if (!base) continue;
+    const a = topSet(base), b = bestOf(mine), d = diff(a, b), w = (b.w || 0) - (a.w || 0);
+    if (d.dir > 0) ups.push({name, a, b, d, kg:w > 0 && a.w ? w / a.w : 0, reps:b.r / a.r});
+  }
+  ups.sort((x, y) => y.kg - x.kg || y.reps - x.reps);
+  const timed = list.filter(s => timeTxt(s));
+  return {list, cards, recs:[...recs.values()], ups, timed:timed.length, min:timed.reduce((t, s) => t + minutes(s.start, s.end), 0),
+    cardMin:Math.round(cards.reduce((t, c) => t + cardioMin(c) + (c.by === 'r' ? (c.rounds - 1) * (c.rest || 0) / 60 : 0), 0))};
+}
+function vMes(key) {
+  const all = monthsDone(), i = all.indexOf(key); if (i < 0) return null;
+  const m = monthData(key), nav = (k, icon, label) => ib('month', icon, label, k ? `data-m="${k}"` : 'disabled'), total = m.recs.reduce((t, r) => t + r.n, 0);
+  let h = `<div class="top">${ib('hist', 'back', 'Voltar')}<h1>Resumo do mês</h1></div><div class="month">${nav(all[i - 1], 'back', 'Mês anterior')}<h2 aria-live="polite">${monthTxt(key)}</h2>${nav(all[i + 1], 'next', 'Próximo mês')}</div>`;
+  if (!m.list.length && !m.cards.length) return h + `<div class="empty"><b>Nada neste mês ainda</b>Termine um treino para ver o resumo aqui.</div>`;
+  const box = (v, l) => `<div><b>${v}</b>${l}</div>`;
+  h += `<div class="stats">${box(m.list.length, m.list.length === 1 ? 'treino' : 'treinos')}${box(m.timed ? durTxt(m.min) : '–', `tempo de treino${m.timed && m.timed < m.list.length ? ` (${m.timed} dos ${m.list.length} têm horário)` : ''}`)}${box(countSets(m.list.flatMap(s => s.entries)), 'séries de trabalho')}${box(total, total === 1 ? 'recorde' : 'recordes')}${m.cards.length ? box(m.cards.length, m.cards.length === 1 ? 'cardio' : 'cardios') + box(durTxt(m.cardMin), 'tempo de cardio') : ''}</div>`;
+  const u = m.ups[0];
+  if (u) h += `<button class="card prog best" data-act="exhist" data-n="${esc(u.name)}"><span class="soft">O que mais evoluiu</span><b>${esc(u.name)}</b><span class="big num" data-dir="1">${u.d.short}${u.d.pct ? ` <small>${u.d.pct}</small>` : ''}</span><span class="soft num">De ${setTxt(u.a)} para ${setTxt(u.b)}</span></button>`;
+  if (m.recs.length) h += `<h2 class="sub" style="margin-top:24px">Recordes</h2><div class="list">${m.recs.map(r => `<button class="item" data-act="exhist" data-n="${esc(r.name)}"><span class="grow"><b>${esc(r.name)}</b><span class="soft">${plural(r.n, 'recorde', 'recordes')}</span></span><span class="val num">${r.txt}</span>${svg('next')}</button>`).join('')}</div>`;
+  return h;
 }
 function vFeitos(id) { // um treino do histórico: exercícios e dias
   const cut = id.lastIndexOf('|'), gk = id.slice(0, cut), wk = id.slice(cut + 1), g = histTree().find(x => x.key === gk), w = g && g.works.find(x => x.key === wk);
@@ -1031,6 +1082,24 @@ function recordOf(s, e) {
   const w = (now.w || 0) - (old.w || 0);
   return w > 0 || (!w && now.r > old.r) ? {now, old} : null;
 }
+// parado: nos últimos treinos nenhum passou do primeiro deles, nem em carga, nem em reps, nem no total das séries.
+// Devolve quantos treinos seguidos (só avisa com 4 ou mais), do mais novo para o mais velho
+const STALL = 4;
+function stalled(hist) {
+  const total = x => x.sets.reduce((t, k) => t + (below(k) ? 0 : (k.w || 1) * k.r), 0);
+  const better = (a, b) => { const x = topSet(a), y = topSet(b); return below(x) !== below(y) ? below(x) : ((y.w || 0) - (x.w || 0) || y.r - x.r || total(b) - total(a)) > 0; };
+  const held = k => hist[k] && !hist.slice(0, k).some(x => better(hist[k], x));
+  let k = STALL - 1; if (!held(k)) return 0;
+  while (held(k + 1)) k++;
+  return k + 1;
+}
+const stallHtml = (hist, cls) => {
+  const n = stalled(hist); if (!n) return '';
+  return `<p class="${cls} num"><b>Parado há ${n} treinos</b>Não passou de ${setTxt(topSet(hist[n - 1]))}. ${db.goals.at(-1)?.type === 'secar' ? 'Como você está secando, manter já é bom.' : 'Tente fazer 1 repetição a mais.'}</p>`;
+};
+// anotação fixa: aparece toda vez que a pessoa faz o exercício
+const pinOf = name => db.pins.find(x => norm(x.name) === norm(name))?.note || '';
+const pinHtml = name => pinOf(name) ? `<button class="pin" data-act="pin" data-n="${esc(name)}" aria-label="Mudar anotação fixa: ${esc(pinOf(name))}"><span>${esc(pinOf(name))}</span>${svg('edit')}</button>` : '';
 const recordHtml = (s, e, cls) => { const r = recordOf(s, e); return r ? `<p class="${cls} num">Recorde! Antes era ${setTxt(r.old)}.</p>` : ''; };
 // gráfico: a melhor série de cada dia. Sem carga em nenhum dia, mostra as reps
 function chartHtml(hist) {
@@ -1090,18 +1159,19 @@ function vExercicios() {
   if (!n.length) return h + `<div class="empty"><b>Nenhum exercício</b>Os exercícios dos seus treinos aparecem aqui, com a melhor carga de cada um.</div>`;
   h += `<input class="find" type="search" id="exfind" autocomplete="off" enterkeyhint="search" maxlength="60" aria-label="Pesquisar exercício ou músculo" placeholder="Pesquisar exercício ou músculo" value="${esc(exFind)}"><div class="empty" id="exnone" role="status" hidden><b>Nada encontrado</b>Confira se o nome está escrito certo.</div>`;
   return h + `<div class="list" id="exlist">` + n.map(x => {
-    const b = bestOf(exHistory(x));
-    return `<button class="item" data-act="exhist" data-n="${esc(x)}" data-find="${esc(norm(x + ' ' + muscleOf(x)))}"><span class="grow"><b>${esc(x)}</b>${b ? '' : '<span class="soft">Ainda sem registro</span>'}</span>${b ? `<span class="val num">${setTxt(b)}</span>` : ''}${svg('next')}</button>`;
+    const hist = exHistory(x), b = bestOf(hist), still = stalled(hist);
+    return `<button class="item" data-act="exhist" data-n="${esc(x)}" data-find="${esc(norm(x + ' ' + muscleOf(x)))}"><span class="grow"><b>${esc(x)}</b>${b ? '' : '<span class="soft">Ainda sem registro</span>'}${still ? `<span class="still num">Parado há ${still} treinos</span>` : ''}</span>${b ? `<span class="val num">${setTxt(b)}</span>` : ''}${svg('next')}</button>`;
   }).join('') + `</div>`;
 }
 function vExercicio(name) {
   const hist = exHistory(name), b = bestOf(hist);
-  let h = `<div class="top">${ib('goback', 'back', 'Voltar')}<h1>${esc(name)}</h1></div>`;
+  let h = `<div class="top">${ib('goback', 'back', 'Voltar')}<h1>${esc(name)}</h1></div>` + (pinHtml(name) || `<button class="btn out" style="margin-bottom:12px" data-act="pin" data-n="${esc(name)}">${svg('plus')}Anotação fixa</button>`);
   if (!b) return h + `<div class="empty"><b>Ainda sem registro</b>Quando você terminar um treino com este exercício, as cargas aparecem aqui.</div>`;
   const first = hist.at(-1), now = hist[0], d = diff(topSet(first), topSet(now));
   h += hist.length > 1 ? `<section class="card prog"><p class="soft">Seu progresso</p><p class="big num" data-dir="${d.dir}">${d.short}${d.pct ? ` <small>${d.pct}</small>` : ''}</p>${d.extra ? `<p>${d.extra}</p>` : ''}${d.low ? `<p data-dir="-1">Abaixo da faixa: o mínimo era ${topSet(now).min} reps</p>` : ''}
     <p class="line num"><span>Primeiro treino, ${dayY(first.session.start)}</span><b>${setTxt(topSet(first))}</b></p><p class="line num"><span>Último treino, ${dayY(now.session.start)}</span><b>${setTxt(topSet(now))}</b></p><p class="soft" style="margin-top:8px">Conta a melhor série de cada dia.</p></section>`
     : `<section class="card"><p class="soft">Faça este exercício mais uma vez para ver quanto você progrediu.</p></section>`;
+  h += stallHtml(hist, 'stall big');
   if (hist.length > 1) h += chartHtml(hist);
   h += `<div class="stats"><div><b>${setTxt(b)}</b>melhor série</div><div><b>${hist.length}</b>${hist.length === 1 ? 'treino com ele' : 'treinos com ele'}</div></div><div class="list">`;
   return h + hist.map((x, i) => `<button class="item" data-act="open" data-id="${x.session.id}"><span class="grow"><span class="soft num">${day(x.session.start)}/${new Date(x.session.start).getFullYear()} · ${esc(x.session.name)}</span><b class="num">${setsTxt(x.sets)}</b>${x.note ? `<span class="soft">${esc(x.note)}</span>` : ''}</span>${hist[i + 1] ? diffTag(topSet(hist[i + 1]), topSet(x)) : ''}</button>`).join('') + `</div>`;
@@ -1118,7 +1188,7 @@ let lastHash = null, lastTab = '';
 function render() {
   const {page, id} = route();
   ghostCache = {}; charts = [];
-  const views = {treinos:vTreinos, divisoes:vDivisoes, divisao:vDivisao, editar:vEditar, sessao:vSessao, historico:vHistorico, feitos:vFeitos, exercicios:vExercicios, exercicio:vExercicio, backup:vBackup, cardio:vCardio, corpo:vCorpo};
+  const views = {treinos:vTreinos, divisoes:vDivisoes, divisao:vDivisao, editar:vEditar, sessao:vSessao, historico:vHistorico, feitos:vFeitos, exercicios:vExercicios, exercicio:vExercicio, backup:vBackup, cardio:vCardio, corpo:vCorpo, mes:vMes};
   const html = views[page] ? views[page](id) : null;
   if (html === null) { location.replace('#/treinos'); return; }
   const y = location.hash === lastHash ? scrollY : 0;
@@ -1126,7 +1196,7 @@ function render() {
   if (exFind && app.querySelector('#exfind')) exFilter();
   const sess = page === 'sessao' && db.sessions.find(x => x.id === id);
   if (sess && !sess.end) sess.entries.forEach((e, i) => refreshSets(sess, i));
-  const cur = page === 'editar' || page === 'divisao' ? 'divisoes' : page === 'backup' || page === 'feitos' ? 'historico' : page === 'exercicio' ? (lastTab === 'historico' ? lastTab : 'exercicios') : sess ? (sess.end ? 'historico' : 'treinos') : page;
+  const cur = page === 'editar' || page === 'divisao' ? 'divisoes' : page === 'backup' || page === 'feitos' || page === 'mes' ? 'historico' : page === 'exercicio' ? (lastTab === 'historico' ? lastTab : 'exercicios') : sess ? (sess.end ? 'historico' : 'treinos') : page;
   tabs.innerHTML = `<nav>${TABS.map(t => `<a href="#/${t[0]}" ${t[0] === cur ? 'aria-current="page"' : ''}>${svg(t[2])}${t[1]}</a>`).join('')}</nav>`;
   scrollTo(0, y); lastHash = location.hash; lastTab = cur;
 }
@@ -1146,6 +1216,7 @@ const acts = {
   home:() => go('/treinos'), hist:() => go('/historico'), goback:() => history.length > 1 ? history.back() : go('/exercicios'),
   open:d => go('/sessao/' + d.id), edit:d => go('/editar/' + d.id), exhist:d => go('/exercicio/' + encodeURIComponent(d.n)),
   histsplit:d => go('/historico/' + encodeURIComponent(d.id)), histwk:d => go('/feitos/' + encodeURIComponent(d.g + '|' + d.w)),
+  month:d => route().page === 'mes' ? location.replace('#/mes/' + d.m) : go('/mes/' + d.m), // trocar de mês não enche o voltar
   split:d => go('/divisao/' + d.id), splits:() => go('/divisoes'), backup:() => go('/backup'),
   cards:() => go('/cardio'), card:d => go('/cardio/' + d.id),
   async newcard() { const r = await askCard(); if (r) { const k = {id:uid(), ...r}; db.cards.push(k); save(); go('/cardio/' + k.id); } },
@@ -1251,6 +1322,8 @@ const acts = {
         const k = norm(old.name);
         for (const x of db.workouts) for (const e of x.exercises) if (norm(e.name) === k) e.name = r.name;
         for (const s of db.sessions) for (const e of s.entries) if (norm(e.name) === k) e.name = r.name;
+        const pin = db.pins.find(x => norm(x.name) === k);
+        if (pin && pinOf(r.name)) db.pins = db.pins.filter(x => x !== pin); else if (pin) pin.name = r.name;
       }
     }
     w.exercises[d.i] = r; if (r.muscle !== (old.muscle || '')) spreadMuscle(r); commit();
@@ -1273,6 +1346,14 @@ const acts = {
       x.w ??= g.w; x.done = true;
     }
     save(); refreshSets(s, i);
+  },
+  async pin(d) { // a mesma anotação vale para o exercício em qualquer treino
+    const old = pinOf(d.n), r = await ask(`<h2>Anotação fixa</h2><p class="soft" style="margin-bottom:12px;font-size:16px">Aparece toda vez que você fizer ${esc(d.n)}.</p><div class="f"><textarea name="t" rows="3" maxlength="200" aria-label="Anotação fixa" placeholder="Ex.: banco no furo 4, pegada fechada">${esc(old)}</textarea></div>
+      <p class="err" role="alert"></p><div class="row"><button class="btn" value="cancel">Cancelar</button><button class="btn main" value="ok">Salvar</button></div>${old ? '<button class="btn bad" style="margin-top:8px" value="del">Apagar anotação</button>' : ''}`,
+      (f, v) => v === 'del' ? {t:''} : f.t.value.trim() ? {t:f.t.value.trim()} : 'Escreva a anotação.');
+    if (!r) return;
+    db.pins = db.pins.filter(x => norm(x.name) !== norm(d.n)); if (r.t) db.pins.push({name:d.n, note:r.t});
+    commit();
   },
   addset(d, s, i) { s.entries[i].sets.push(newSet()); commit(); },
   async rmset(d, s, i) {
