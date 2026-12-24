@@ -112,6 +112,7 @@ svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-lin
 .pin span{flex:1;min-width:0;overflow-wrap:anywhere;white-space:pre-line}
 .pin svg{flex:none;width:18px;height:18px;color:var(--soft)}
 .top+.pin{margin-bottom:12px}
+.measures{grid-template-columns:1fr 1fr;gap:12px}
 .month{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
 .best{display:block;width:100%;border:0;text-align:left}
 .best>*{display:block;overflow-wrap:anywhere}
@@ -248,7 +249,7 @@ dialog h2{margin-bottom:16px;font-size:22px;letter-spacing:-.02em}
 /* ---------- dados ---------- */
 // não trocar: é onde os treinos já estão salvos (o app se chamava Meu Treino)
 const KEY = 'meu-treino-v1';
-const blank = () => ({version:2, splits:[], currentSplit:null, workouts:[], sessions:[], cardios:[], cards:[], weights:[], body:{}, goals:[], pins:[]});
+const blank = () => ({version:2, splits:[], currentSplit:null, workouts:[], sessions:[], cardios:[], cards:[], weights:[], body:{}, goals:[], pins:[], measures:[]});
 const validDb = d => d && Array.isArray(d.workouts) && Array.isArray(d.sessions) &&
   d.workouts.every(w => w && w.id && typeof w.name === 'string' && Array.isArray(w.exercises)) &&
   d.sessions.every(s => s && s.id && Array.isArray(s.entries) && s.entries.every(e => e && typeof e.name === 'string' && Array.isArray(e.sets)));
@@ -275,6 +276,8 @@ function migrate(d) {
   d.body = {height:n(d.body?.height), age:n(d.body?.age)};
   // objetivos, do mais velho para o mais novo: {type, at}. Vale o último
   d.goals = (Array.isArray(d.goals) ? d.goals : []).filter(x => x && ['massa', 'secar', 'manter'].includes(x.type) && Number.isFinite(x.at)).map(x => ({type:x.type, at:x.at})).sort((a, b) => a.at - b.at);
+  // medidas do corpo, uma de cada por dia: {id, at, k, cm}
+  d.measures = (Array.isArray(d.measures) ? d.measures : []).filter(x => x && x.id && Number.isFinite(x.at) && typeof x.k === 'string' && n(x.cm)).map(x => ({id:String(x.id), at:x.at, k:x.k, cm:x.cm}));
   // anotação fixa, uma por exercício: {name, note}
   d.pins = (Array.isArray(d.pins) ? d.pins : []).filter(x => x && str(x.name).trim() && str(x.note).trim()).map(x => ({name:x.name, note:x.note}));
   d.version = 2;
@@ -783,15 +786,48 @@ function goalCard(list) {
   return `<section class="card prog"><p class="soft">${g ? `Desde que o objetivo é ${GOALS[g.type].toLowerCase()}` : 'Desde o começo'}</p><p class="big num" data-goal="${dir}">${kgDiff(from, now)}</p>${say ? `<p>${say}</p>` : ''}
     <p class="line num"><span>Começou em ${dayY(from.at)}</span><b>${fmt(from.kg)} kg</b></p><p class="line num"><span>Último, ${dayY(now.at)}</span><b>${fmt(now.kg)} kg</b></p>${total}</section>`;
 }
+// medidas: a pessoa anota as que quiser, e cada uma tem o próprio progresso
+const MEASURES = {peito:'Peito', braco:'Braço', cintura:'Cintura', quadril:'Quadril', coxa:'Coxa', panturrilha:'Panturrilha'};
+const measuresOf = k => db.measures.filter(x => x.k === k).sort((a, b) => b.at - a.at);
+const cmDiff = (a, b) => { const x = Math.round((b.cm - a.cm) * 10) / 10; return x ? `${x > 0 ? '+' : '−'}${fmt(Math.abs(x))} cm` : 'Igual'; };
+function askMeasures() {
+  const input = ([k, t]) => {
+    const l = measuresOf(k)[0], today = l && sameDay(l.at, Date.now());
+    return `<label>${t} (cm)<input name="${k}" inputmode="decimal" autocomplete="off" maxlength="5" value="${today ? inp(l.cm) : ''}" placeholder="${l ? inp(l.cm) : ''}"></label>`;
+  };
+  return ask(`<h2>Medidas de hoje</h2><p class="soft" style="margin-bottom:16px;font-size:16px">Preencha só as que você mediu.${db.measures.length ? ' Em cinza, a última vez.' : ''}</p><div class="f measures">${Object.entries(MEASURES).map(input).join('')}</div>
+    <p class="err" role="alert"></p><div class="row"><button class="btn" value="cancel">Cancelar</button><button class="btn main" value="ok">Anotar</button></div>`, f => {
+    const out = {}; let any = false;
+    for (const [k, t] of Object.entries(MEASURES)) {
+      const v = f[k].value.trim(), cm = num(v);
+      if (v && (!cm || cm < 10 || cm > 250)) return `Confira a medida: ${t.toLowerCase()}. Ela é em centímetros.`;
+      out[k] = v ? Math.round(cm * 10) / 10 : null; any ||= !!v || !!f[k].defaultValue;
+    }
+    return any ? out : 'Preencha pelo menos uma medida.';
+  });
+}
+function measuresHtml() {
+  const rows = Object.entries(MEASURES).map(([k, t]) => [k, t, measuresOf(k)]).filter(x => x[2].length);
+  return `<h2 class="sub" style="margin-top:24px">Medidas</h2>${rows.length ? `<div class="list">${rows.map(([k, t, l]) => `<button class="item" data-act="measure" data-k="${k}"><span class="grow"><b>${t}</b><span class="soft num">${l.length > 1 ? `${cmDiff(l.at(-1), l[0])} desde ${dayY(l.at(-1).at)}` : `Anotado em ${dayY(l[0].at)}`}</span></span><span class="val num">${fmt(l[0].cm)} cm</span>${svg('next')}</button>`).join('')}</div>` : '<section class="card"><p class="soft">Peito, braço, cintura, quadril, coxa e panturrilha. Anote só as que quiser acompanhar.</p></section>'}
+    <button class="btn out" data-act="measures">${svg('plus')}Anotar medidas</button>`;
+}
+function vMedida(k) {
+  const l = Object.hasOwn(MEASURES, k) ? measuresOf(k) : []; if (!l.length) return null;
+  const first = l.at(-1), now = l[0];
+  let h = `<div class="top">${ib('body', 'back', 'Voltar')}<h1><span class="kicker">Medidas</span>${MEASURES[k]}</h1></div>`;
+  h += l.length > 1 ? `<section class="card prog"><p class="soft">Quanto mudou</p><p class="big num">${cmDiff(first, now)}</p><p class="line num"><span>Primeira, ${dayY(first.at)}</span><b>${fmt(first.cm)} cm</b></p><p class="line num"><span>Última, ${dayY(now.at)}</span><b>${fmt(now.cm)} cm</b></p></section>` + drawChart(`${MEASURES[k]} (cm)`, l.map(x => ({at:x.at, v:x.cm, txt:`${fmt(x.cm)} cm`})), 2)
+    : `<section class="card"><p class="soft">Anote em outro dia para o gráfico aparecer.</p></section>`;
+  return h + `<h2 class="sub" style="margin-top:24px">Dias anotados</h2><div class="list">${l.map((x, i) => `<button class="item" data-act="delmeasure" data-id="${esc(x.id)}"><span class="grow"><b class="num">${fmt(x.cm)} cm</b><span class="soft num">${cap(WEEK[new Date(x.at).getDay()])}, ${dayY(x.at)}</span></span>${l[i + 1] ? `<span class="diff num" data-dir="0">${cmDiff(l[i + 1], x)}</span>` : ''}${svg('next')}</button>`).join('')}</div>`;
+}
 function vCorpo() {
   const list = weights(), now = list[0];
   let h = `<div class="top"><h1>Corpo</h1></div>` + bodyForm();
-  if (!now) return h + `<div class="empty"><b>Nenhum peso ainda</b>Preencha tudo ali em cima e toque em Anotar. Depois, é só anotar o peso de vez em quando para ver no gráfico quanto mudou.</div>`;
+  if (!now) return h + `<div class="empty"><b>Nenhum peso ainda</b>Preencha tudo ali em cima e toque em Anotar. Depois, é só anotar o peso de vez em quando para ver no gráfico quanto mudou.</div>` + measuresHtml();
   if (list.length > 1) {
     h += goalCard(list) +
       drawChart('Peso (kg)', list.map(x => ({at:x.at, v:x.kg, txt:`${fmt(x.kg)} kg`})), 2);
   } else h += `<section class="card"><p class="soft">Anote em outro dia para o gráfico aparecer.</p></section>`;
-  return h + `<h2 class="sub" style="margin-top:24px">Dias anotados</h2><div class="list">${list.map((x, i) => `<button class="item" data-act="weight" data-id="${esc(x.id)}"><span class="grow"><b class="num">${fmt(x.kg)} kg</b><span class="soft num">${cap(WEEK[new Date(x.at).getDay()])}, ${dayY(x.at)}</span></span>${list[i + 1] ? `<span class="diff num" ${goalDir(goalOn(x.at), list[i + 1], x) ? `data-goal="${goalDir(goalOn(x.at), list[i + 1], x)}"` : 'data-dir="0"'}>${kgDiff(list[i + 1], x)}</span>` : ''}${svg('next')}</button>`).join('')}</div>`;
+  return h + measuresHtml() + `<h2 class="sub" style="margin-top:24px">Peso, dias anotados</h2><div class="list">${list.map((x, i) => `<button class="item" data-act="weight" data-id="${esc(x.id)}"><span class="grow"><b class="num">${fmt(x.kg)} kg</b><span class="soft num">${cap(WEEK[new Date(x.at).getDay()])}, ${dayY(x.at)}</span></span>${list[i + 1] ? `<span class="diff num" ${goalDir(goalOn(x.at), list[i + 1], x) ? `data-goal="${goalDir(goalOn(x.at), list[i + 1], x)}"` : 'data-dir="0"'}>${kgDiff(list[i + 1], x)}</span>` : ''}${svg('next')}</button>`).join('')}</div>`;
 }
 
 // com dia da semana marcado, vem o de hoje (se ainda não fez) ou o próximo da semana.
@@ -1199,7 +1235,7 @@ let lastHash = null, lastTab = '';
 function render() {
   const {page, id} = route();
   ghostCache = {}; charts = [];
-  const views = {treinos:vTreinos, divisoes:vDivisoes, divisao:vDivisao, editar:vEditar, sessao:vSessao, historico:vHistorico, feitos:vFeitos, exercicios:vExercicios, exercicio:vExercicio, backup:vBackup, cardio:vCardio, corpo:vCorpo, mes:vMes};
+  const views = {treinos:vTreinos, divisoes:vDivisoes, divisao:vDivisao, editar:vEditar, sessao:vSessao, historico:vHistorico, feitos:vFeitos, exercicios:vExercicios, exercicio:vExercicio, backup:vBackup, cardio:vCardio, corpo:vCorpo, medida:vMedida, mes:vMes};
   const html = views[page] ? views[page](id) : null;
   if (html === null) { location.replace('#/treinos'); return; }
   const y = location.hash === lastHash ? scrollY : 0;
@@ -1207,7 +1243,7 @@ function render() {
   if (exFind && app.querySelector('#exfind')) exFilter();
   const sess = page === 'sessao' && db.sessions.find(x => x.id === id);
   if (sess && !sess.end) sess.entries.forEach((e, i) => refreshSets(sess, i));
-  const cur = page === 'editar' || page === 'divisao' ? 'divisoes' : page === 'backup' || page === 'feitos' || page === 'mes' ? 'historico' : page === 'exercicio' ? (lastTab === 'historico' ? lastTab : 'exercicios') : sess ? (sess.end ? 'historico' : 'treinos') : page;
+  const cur = page === 'editar' || page === 'divisao' ? 'divisoes' : page === 'backup' || page === 'feitos' || page === 'mes' ? 'historico' : page === 'medida' ? 'corpo' : page === 'exercicio' ? (lastTab === 'historico' ? lastTab : 'exercicios') : sess ? (sess.end ? 'historico' : 'treinos') : page;
   tabs.innerHTML = `<nav>${TABS.map(t => `<a href="#/${t[0]}" ${t[0] === cur ? 'aria-current="page"' : ''}>${svg(t[2])}${t[1]}</a>`).join('')}</nav>`;
   scrollTo(0, y); lastHash = location.hash; lastTab = cur;
 }
@@ -1256,6 +1292,24 @@ const acts = {
     if (r.del) { if (!await confirmar('Excluir registro?', `${c.name}, ${cardioTxt(c)}. Não dá para desfazer.`, 'Excluir', true)) return; db.cardios = db.cardios.filter(x => x !== c); }
     else if (today) Object.assign(c, r);
     commit();
+  },
+  body:() => go('/corpo'), measure:d => go('/medida/' + d.k),
+  async measures() { // uma de cada por dia: anotar de novo no mesmo dia corrige, e apagar o número tira
+    const r = await askMeasures(); if (!r) return;
+    for (const [k, cm] of Object.entries(r)) {
+      const x = db.measures.find(x => x.k === k && sameDay(x.at, Date.now()));
+      if (x && cm) x.cm = cm; else if (x) db.measures = db.measures.filter(y => y !== x); else if (cm) db.measures.push({id:uid(), at:Date.now(), k, cm});
+    }
+    const vals = [...app.querySelectorAll('#body [name]')].map(x => [x.name, x.value]); // o que já digitou em cima, sem anotar, continua lá
+    commit();
+    const f = app.querySelector('#body'); if (f) { for (const [n, v] of vals) f[n].value = v; bodyDraw(f); }
+  },
+  async delmeasure(d) {
+    const x = db.measures.find(x => x.id === d.id); if (!x) return;
+    const r = await ask(`<h2 class="num">${MEASURES[x.k]}: ${fmt(x.cm)} cm</h2><p class="soft" style="margin-bottom:16px">${cap(WEEK[new Date(x.at).getDay()])}, ${dayY(x.at)}</p><button class="btn main" value="ok">Fechar</button><button class="btn bad" style="margin-top:8px" value="del">Excluir esta medida</button>`);
+    if (r !== 'del' || !await confirmar('Excluir esta medida?', `${MEASURES[x.k]}, ${fmt(x.cm)} cm, de ${dayY(x.at)}. Não dá para desfazer.`, 'Excluir', true)) return;
+    db.measures = db.measures.filter(y => y !== x); save();
+    measuresOf(x.k).length ? render() : location.replace('#/corpo');
   },
   async weight(d) { // os antigos, só excluir
     const x = db.weights.find(x => x.id === d.id); if (!x) return;
