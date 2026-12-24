@@ -252,7 +252,8 @@ const blank = () => ({version:2, splits:[], currentSplit:null, workouts:[], sess
 const validDb = d => d && Array.isArray(d.workouts) && Array.isArray(d.sessions) &&
   d.workouts.every(w => w && w.id && typeof w.name === 'string' && Array.isArray(w.exercises)) &&
   d.sessions.every(s => s && s.id && Array.isArray(s.entries) && s.entries.every(e => e && typeof e.name === 'string' && Array.isArray(e.sets)));
-const norm = s => s.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
+const normed = new Map(); // guarda o que já calculou: com muitos treinos, as telas abrem bem mais rápido
+const norm = s => { let r = normed.get(s); if (r === undefined) normed.set(s, r = s.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ')); return r; };
 // dados da versão sem divisões: os treinos soltos vão para uma divisão só
 function migrate(d) {
   if (!Array.isArray(d.splits)) d.splits = [];
@@ -279,9 +280,9 @@ function migrate(d) {
   d.version = 2;
   return d;
 }
-let db = blank();
+let db = blank(), lastRaw = null; // lastRaw: o que está salvo, do jeito que esta tela conhece
 try {
-  const raw = localStorage.getItem(KEY);
+  const raw = lastRaw = localStorage.getItem(KEY);
   if (raw) {
     const d = JSON.parse(raw);
     if (validDb(d)) db = migrate(d); else throw 0;
@@ -293,10 +294,20 @@ try {
 }
 let saveWarned = false;
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(db)); saveWarned = false; }
+  try { const raw = JSON.stringify(db); localStorage.setItem(KEY, raw); lastRaw = raw; saveWarned = false; }
   catch (e) {
     if (!saveWarned) { saveWarned = true; alert('Não consegui salvar: o armazenamento do celular está cheio ou bloqueado. Faça um backup na aba Histórico.'); }
   }
+}
+// app aberto em dois lugares (instalado e no navegador): o que um salva, o outro pega,
+// senão o próximo a salvar apagaria o que o primeiro anotou
+function sync() {
+  const raw = localStorage.getItem(KEY); if (!raw || raw === lastRaw) return;
+  let d = null; try { d = JSON.parse(raw); } catch (e) {}
+  if (!validDb(d)) return;
+  db = migrate(d); lastRaw = raw;
+  if (dlg.open) dlg.close(); // a janelinha aberta mexeria nos dados antigos
+  render();
 }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -599,7 +610,7 @@ async function shareCode(titulo, nome, splitName, days) {
 /* ---------- telas ---------- */
 const app = document.getElementById('app'), tabs = document.getElementById('tabs');
 const go = h => { location.hash = h; };
-const route = () => { const p = location.hash.replace(/^#\/?/, '').split('/'); return {page:p[0] || 'treinos', id:decodeURIComponent(p[1] || '')}; };
+const route = () => { const p = location.hash.replace(/^#\/?/, '').split('/'); let id = ''; try { id = decodeURIComponent(p[1] || ''); } catch (e) {} return {page:p[0] || 'treinos', id}; };
 const badge = (w, size = '') => {
   const words = w.name.trim().split(/\s+/);
   const last = words[words.length - 1];
@@ -1457,6 +1468,9 @@ app.addEventListener('keydown', ev => { // Enter pula para o próximo campo
   n ? n.focus() : ev.target.blur();
 });
 addEventListener('hashchange', () => { if (dlg.open) dlg.close(); render(); });
+addEventListener('storage', ev => { if (ev.key === KEY) sync(); });
+addEventListener('pageshow', sync);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 
 render();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
